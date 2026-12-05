@@ -67,6 +67,52 @@ fn app_info(app: AppHandle) -> serde_json::Value {
     })
 }
 
+// ---------- per-agent data (lessons, run history, notes) ----------
+
+const AGENT_FILES: &[&str] = &["lessons.md", "runs.jsonl", "notes.md"];
+
+fn agent_file(app: &AppHandle, agent: &str, name: &str) -> Result<PathBuf, String> {
+    if agent.is_empty() || !agent.chars().all(|c| c.is_ascii_lowercase()) {
+        return Err("Bad agent id".into());
+    }
+    if !AGENT_FILES.contains(&name) {
+        return Err(format!("Agent files are limited to {AGENT_FILES:?}"));
+    }
+    let dir = data_dir(app).join("agents").join(agent);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(name))
+}
+
+#[tauri::command]
+fn agent_dir(app: AppHandle, agent: String) -> Result<String, String> {
+    let p = agent_file(&app, &agent, "lessons.md")?;
+    Ok(p.parent().unwrap().to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn agent_read(app: AppHandle, agent: String, name: String) -> Result<String, String> {
+    let p = agent_file(&app, &agent, &name)?;
+    Ok(std::fs::read_to_string(p).unwrap_or_default())
+}
+
+#[tauri::command]
+fn agent_write(app: AppHandle, agent: String, name: String, content: String) -> Result<(), String> {
+    let p = agent_file(&app, &agent, &name)?;
+    std::fs::write(p, content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn agent_append(app: AppHandle, agent: String, name: String, content: String) -> Result<(), String> {
+    use std::io::Write;
+    let p = agent_file(&app, &agent, &name)?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p)
+        .map_err(|e| e.to_string())?;
+    f.write_all(content.as_bytes()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -78,6 +124,10 @@ pub fn run() {
             pick_gguf,
             open_folder,
             app_info,
+            agent_dir,
+            agent_read,
+            agent_write,
+            agent_append,
             server::start_server,
             server::stop_server,
             server::server_status,

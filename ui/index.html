@@ -16,7 +16,7 @@
       </div>
     </div>
     <nav>
-      <button class="nav active" data-view="team">Team</button>
+      <button class="nav active" data-view="team">Kennel</button>
       <button class="nav" data-view="chat">Chat</button>
       <button class="nav" data-view="agents">Agents</button>
       <button class="nav" data-view="models">Models</button>
@@ -30,14 +30,28 @@
   </aside>
 
   <main>
-    <!-- TEAM -->
+    <!-- KENNEL (team) -->
     <section class="view active" id="view-team">
-      <header class="topbar">
-        <h1>Team</h1>
-        <div class="topbar-actions"><span class="status-text" id="teamSummary"></span></div>
-      </header>
-      <div class="scroll">
-        <div class="team-grid" id="teamGrid"></div>
+      <div class="scroll kennel">
+        <header class="kennel-head">
+          <div>
+            <h1>The Kennel</h1>
+            <p class="hint">Every agent is a Shiba with its own gear. Busy pups get to work; idle ones nap.</p>
+          </div>
+          <div class="kennel-head-actions">
+            <span class="pill" id="teamSummary"></span>
+            <button class="btn primary" id="newMission">New mission</button>
+          </div>
+        </header>
+        <div id="leadDen"></div>
+        <div class="dens" id="dens"></div>
+        <div class="approval-bar hidden" id="approvalBar" role="alert">
+          <span class="needs-you">Needs you</span>
+          <div class="bar-text"><b id="barWhat"></b> <code id="barBody"></code> <span class="muted" id="barMore"></span></div>
+          <button class="btn small ghost" id="barDetails">Details</button>
+          <button class="btn ghost" id="barDeny">Deny</button>
+          <button class="btn primary" id="barAllow">Allow</button>
+        </div>
       </div>
     </section>
 
@@ -189,6 +203,7 @@
     </div>
   </div>
 
+  <script src="avatars.js"></script>
   <script src="agents.js"></script>
   <script src="app.js"></script>
 </body>

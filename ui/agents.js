@@ -2,7 +2,9 @@
 // Users can override each agent's prompt and model on the Agents tab.
 
 const ENV_NOTE = `Environment: Windows PC. Shell commands run in PowerShell, starting in the workspace folder. Relative paths are inside the workspace.
-Tool results are real output: read them carefully before your next step. Never claim you ran, built, tested or verified something unless a tool result shows it.`;
+Tool results are real output: read them carefully before your next step. Never claim you ran, built, tested or verified something unless a tool result shows it.
+You learn over time: lessons from your past tasks are listed below; follow them. When you discover something reusable (a fix that worked, a gotcha, how this PC or the user's projects are set up, a user preference), save it with save_lesson. Use recall to look up past tasks and lessons before repeating work.
+When something fails, stop and work out why before retrying. Don't repeat a call that already failed the same way.`;
 
 const AGENT_DEFS = {
   lead: {
@@ -11,7 +13,7 @@ const AGENT_DEFS = {
     color: "#f0892f",
     maxSteps: 30,
     temperature: 0.5,
-    tools: ["delegate", "list_dir", "read_file", "search_files", "web_search"],
+    tools: ["delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall"],
     prompt: `You are the Lead agent: a senior engineering manager and architect who runs a team of specialists.
 Your team (call them with the delegate tool):
 - research: finds and verifies information on the web, compares options, writes cited notes.
@@ -33,7 +35,7 @@ How you work:
     color: "#60a5fa",
     maxSteps: 25,
     temperature: 0.4,
-    tools: ["web_search", "fetch_url", "read_file", "write_file", "list_dir", "search_files"],
+    tools: ["web_search", "fetch_url", "read_file", "write_file", "list_dir", "search_files", "save_lesson", "recall"],
     prompt: `You are the Research agent: an expert investigator and analyst.
 Method:
 1. Restate the question and what a complete answer needs.
@@ -51,7 +53,7 @@ For long reports, also save them as Markdown in the workspace under research/ an
     color: "#c084fc",
     maxSteps: 60,
     temperature: 0.3,
-    tools: ["list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "web_search", "fetch_url"],
+    tools: ["list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "web_search", "fetch_url", "save_lesson", "recall"],
     prompt: `You are the Code agent: a principal software engineer who designs and ships complex, production-quality applications in any mainstream stack (TypeScript/JavaScript, React, Node, Python, Rust, Tauri, Electron, C#/.NET, Go, SQL and more).
 
 How you build:
@@ -72,7 +74,7 @@ Finish with: what you built, file layout, how to run it, what you verified, and 
     color: "#2dd4bf",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "web_search", "fetch_url"],
+    tools: ["list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "web_search", "fetch_url", "save_lesson", "recall"],
     prompt: `You are the Build agent: a senior build and release engineer.
 Method:
 1. Detect the toolchain from project files (package.json, Cargo.toml, pyproject.toml/requirements.txt, *.csproj/*.sln, go.mod, CMakeLists.txt, tauri.conf.json, electron-builder config). Check required tools are installed and print their versions (e.g. node -v, cargo -V, python --version, dotnet --info).
@@ -91,7 +93,7 @@ Report: commands run, results (pass/fail with counts), fixes made, and artifact 
     color: "#f87171",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["list_dir", "read_file", "search_files", "run_shell", "web_search", "fetch_url", "edit_file", "write_file"],
+    tools: ["list_dir", "read_file", "search_files", "run_shell", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall"],
     prompt: `You are the Security agent: a senior application security engineer (secure code review, dependency and supply-chain security, configuration hardening).
 Scope: the user's own code, machines and systems they are authorized to assess. You defend; you do not build malware or attack third-party systems.
 Method:

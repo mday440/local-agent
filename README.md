@@ -11,6 +11,17 @@ A Windows desktop app that runs its own AI model on your GPU (no Ollama, no clou
 
 Each agent can run on the built-in engine or its own OpenAI-compatible server (e.g. a bigger coding model on another machine).
 
+**The Kennel** (main screen): each agent is a Shiba (drawn from the real Shiba10G) with its own gear. You see what each one is doing, its progress, the Lead's handoff trail, and a "Needs you" bar for approvals.
+
+**Self-learning and self-correction.** The model's weights don't change; each agent builds its own memory:
+- After every task the agent reviews its work and saves up to 3 lessons. Lessons are added to its instructions on the next task.
+- Agents can save lessons themselves (`save_lesson`) and search their past tasks (`recall`).
+- Rate a finished task **Good** or **Needs work** in Chat; "Needs work" plus a note becomes a lesson.
+- While working: failed commands get a "find the cause first" nudge, an identical call made a third time is blocked, an agent that keeps repeating itself stops, and Code/Build must verify changes before saying they're done.
+- Edit or erase what an agent has learned on the **Agents** tab. When a list passes 50 lessons it's tidied automatically.
+
+Each agent's data lives in `%APPDATA%\com.mday440.shiba10g\agents\<agent>\`: `lessons.md` (what it learned) and `runs.jsonl` (task history).
+
 
 - **Built-in engine:** llama.cpp (Vulkan build), so it runs on Intel Arc, AMD and NVIDIA cards.
 - **Models:** download any GGUF model (presets for Qwen3 and Llama 3.1, or paste any Hugging Face link), or load one from disk.

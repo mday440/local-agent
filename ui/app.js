@@ -68,6 +68,7 @@ function agentCfg(id) {
     temperature: o.temperature ?? d.temperature,
     maxSteps: o.maxSteps || d.maxSteps,
     endpoint: o.url ? { url: o.url, apiKey: o.apiKey || "", model: o.model || "" } : null,
+    learn: o.learn ?? true,
     ctx: o.url ? o.ctx || 32768 : settings.ctx,
   };
 }
@@ -140,6 +141,15 @@ const TOOL_SCHEMAS = {
     description: "Download a web page or file over HTTP(S) and return its text.",
     parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
   },
+  save_lesson: {
+    description:
+      "Save a short, reusable lesson to your long-term memory (e.g. a fix that worked, a gotcha, a user preference). It will be shown to you on future tasks.",
+    parameters: { type: "object", properties: { lesson: { type: "string" } }, required: ["lesson"] },
+  },
+  recall: {
+    description: "Search your memory (lessons and past tasks) for anything related to the query.",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+  },
   delegate: {
     description:
       "Hand a self-contained task to a specialist agent and get its final report back. The specialist does not see this conversation, so include all requirements, paths and what 'done' means.",
@@ -210,7 +220,7 @@ async function pollEngine() {
       : s.exit_code != null
       ? "Engine crashed (see Logs)"
       : "Engine stopped";
-    $("engineModel").textContent = s.model ? baseName(s.model) : "";
+    $("engineModel").textContent = s.model ? baseName(s.model) + (lastTps ? ` · ${lastTps.toFixed(0)} tok/s` : "") : "";
   } catch (e) {
     console.error(e);
   }
@@ -401,7 +411,19 @@ function renderAgentsView() {
       <label>Instructions (system prompt)
         <textarea rows="8" data-k="prompt"></textarea>
       </label>
-      <div class="row"><button class="btn ghost small" data-act="reset">Reset to default</button></div>`;
+      <div class="row"><button class="btn ghost small" data-act="reset">Reset to default</button></div>
+      <div class="learn-box">
+        <label class="toggle"><input type="checkbox" data-k="learn" /> Learn from every task (reviews its own work and saves lessons)</label>
+        <label>What ${escapeHtml(d.name)} has learned <span data-f="lcount"></span>
+          <textarea rows="7" data-f="lessons" placeholder="No lessons yet. They appear here as the agent works, and you can edit them."></textarea>
+        </label>
+        <div class="row">
+          <button class="btn small" data-act="saveLessons">Save lessons</button>
+          <button class="btn ghost small" data-act="openDir">Open agent folder</button>
+          <button class="btn ghost small danger" data-act="forget">Forget all lessons</button>
+          <span class="status-text" data-f="lmsg"></span>
+        </div>
+      </div>`;
     const q = (k) => card.querySelector(`[data-k="${k}"]`);
     const remoteRow = card.querySelector(".remote");
     q("source").value = o.url ? "remote" : "local";
@@ -413,6 +435,29 @@ function renderAgentsView() {
     q("apiKey").value = o.apiKey || "";
     q("ctx").value = o.ctx || 32768;
     q("prompt").value = o.prompt || d.prompt;
+    q("learn").checked = o.learn ?? true;
+    const lf = (k) => card.querySelector(`[data-f="${k}"]`);
+    loadLessons(id).then((t) => {
+      lf("lessons").value = t;
+      lf("lcount").textContent = `(${countLessons(t)})`;
+    });
+    card.querySelector('[data-act="saveLessons"]').onclick = async () => {
+      await invoke("agent_write", { agent: id, name: "lessons.md", content: lf("lessons").value });
+      lessonCounts[id] = countLessons(lf("lessons").value);
+      lf("lcount").textContent = `(${lessonCounts[id]})`;
+      lf("lmsg").textContent = "Saved.";
+      scheduleTeamRender();
+    };
+    card.querySelector('[data-act="openDir"]').onclick = async () =>
+      invoke("open_folder", { path: await invoke("agent_dir", { agent: id }) });
+    card.querySelector('[data-act="forget"]').onclick = async () => {
+      if (!(await askConfirm("Forget all lessons?", `${d.name} agent`, "Everything this agent has learned will be erased. Its run history is kept."))) return;
+      await invoke("agent_write", { agent: id, name: "lessons.md", content: "" });
+      lf("lessons").value = "";
+      lessonCounts[id] = 0;
+      lf("lcount").textContent = "(0)";
+      scheduleTeamRender();
+    };
 
     const save = () => {
       const remote = q("source").value === "remote";
@@ -426,6 +471,7 @@ function renderAgentsView() {
         model: q("model").value.trim(),
         apiKey: q("apiKey").value.trim(),
         ctx: parseInt(q("ctx").value) || 32768,
+        learn: q("learn").checked,
       };
       if (Number.isNaN(settings.agents[id].temperature)) settings.agents[id].temperature = d.temperature;
       saveSettings();
@@ -457,34 +503,49 @@ $("openData").addEventListener("click", async () => {
   invoke("open_folder", { path: info.dataDir });
 });
 
-// ---------- approval modal (queued, since several agents can run at once) ----------
-let modalChain = Promise.resolve();
+// ---------- approvals: one queue, shown as the Kennel's "Needs you" bar or as a dialog ----------
+const approvals = [];
 function askConfirm(title, subtitle, body) {
-  const run = () =>
-    new Promise((resolve) => {
-      $("approveModal").querySelector("h3").textContent = title;
-      $("approveTool").textContent = subtitle;
-      $("approveArgs").textContent = body;
-      $("approveModal").classList.remove("hidden");
-      const done = (v) => {
-        $("approveModal").classList.add("hidden");
-        $("allowBtn").onclick = $("denyBtn").onclick = null;
-        resolve(v);
-      };
-      $("allowBtn").onclick = () => done(true);
-      $("denyBtn").onclick = () => done(false);
-    });
-  const p = modalChain.then(run);
-  modalChain = p.catch(() => {});
-  return p;
+  return new Promise((resolve) => {
+    approvals.push({ title, subtitle, body, resolve });
+    renderApprovals();
+  });
 }
+function answerApproval(ok) {
+  const a = approvals.shift();
+  if (a) a.resolve(ok);
+  renderApprovals();
+}
+function renderApprovals() {
+  const a = approvals[0];
+  const onTeam = $("view-team").classList.contains("active");
+  $("approveModal").classList.toggle("hidden", !a || onTeam);
+  $("approvalBar").classList.toggle("hidden", !a || !onTeam);
+  if (!a) return;
+  $("approveModal").querySelector("h3").textContent = a.title;
+  $("approveTool").textContent = a.subtitle;
+  $("approveArgs").textContent = a.body;
+  $("barWhat").textContent = a.subtitle || a.title;
+  $("barBody").textContent = a.body.split("\n")[0].slice(0, 160);
+  $("barMore").textContent = approvals.length > 1 ? `+${approvals.length - 1} more waiting` : "";
+}
+$("allowBtn").onclick = () => answerApproval(true);
+$("denyBtn").onclick = () => answerApproval(false);
+$("barAllow").onclick = () => answerApproval(true);
+$("barDeny").onclick = () => answerApproval(false);
+$("barDetails").onclick = () => {
+  $("approveModal").classList.remove("hidden");
+  $("approvalBar").classList.add("hidden");
+};
+document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", renderApprovals));
+
 function askApproval(agentName, name, args) {
   const body =
     name === "run_shell" ? args.command :
     name === "write_file" ? `${args.path}\n\n${String(args.content ?? "").slice(0, 3000)}` :
     name === "edit_file" ? `${args.path}\n\n--- replace ---\n${String(args.old_text ?? "").slice(0, 1500)}\n\n--- with ---\n${String(args.new_text ?? "").slice(0, 1500)}` :
     JSON.stringify(args, null, 2);
-  return askConfirm("Allow this action?", `${agentName} agent → ${name}`, body);
+  return askConfirm("Allow this action?", `${agentName} wants to ${name.replace("_", " ")}`, body);
 }
 
 // ---------- context management ----------
@@ -508,13 +569,140 @@ function fitContext(msgs, ctx, reserve) {
   return out;
 }
 
-// ---------- live status for the Team screen ----------
+// ---------- memory: each agent's folder holds lessons.md, runs.jsonl, notes.md ----------
+const lessonCounts = {};
+const countLessons = (t) => (String(t).match(/^- /gm) || []).length;
+async function loadLessons(id) {
+  try {
+    const t = await invoke("agent_read", { agent: id, name: "lessons.md" });
+    lessonCounts[id] = countLessons(t);
+    return t;
+  } catch {
+    return "";
+  }
+}
+const normLesson = (s) => s.toLowerCase().replace(/^- (\[[^\]]*\]\s*)?/, "").replace(/[^a-z0-9 ]/g, "").trim();
+async function addLessons(id, lessons, tag) {
+  const existing = await loadLessons(id);
+  const seen = new Set(existing.split("\n").map(normLesson));
+  const day = new Date().toISOString().slice(0, 10);
+  const fresh = lessons
+    .map((l) => l.replace(/^[-*\d.\s]+/, "").trim())
+    .filter((l) => l.length > 8 && !seen.has(normLesson(l)));
+  if (!fresh.length) return [];
+  const lines = fresh.map((l) => `- [${day}${tag ? ", " + tag : ""}] ${l}`).join("\n") + "\n";
+  await invoke("agent_append", { agent: id, name: "lessons.md", content: lines });
+  lessonCounts[id] = countLessons(existing) + fresh.length;
+  if (lessonCounts[id] > 50) consolidateLessons(id).catch(console.error);
+  scheduleTeamRender();
+  return fresh;
+}
+async function consolidateLessons(id) {
+  const cfg = agentCfg(id);
+  const text = await loadLessons(id);
+  const resp = await invoke("chat", {
+    endpoint: cfg.endpoint,
+    body: {
+      temperature: 0.1,
+      messages: [
+        { role: "system", content: "You maintain an AI agent's list of lessons learned. Output only the list." },
+        {
+          role: "user",
+          content:
+            `Merge duplicates and near-duplicates, drop lessons that are vague or one-off, and keep at most 35. ` +
+            `Always keep lessons tagged "user feedback". Keep each line in the form "- [date] lesson".\n\n${text}`,
+        },
+      ],
+    },
+  });
+  const out = splitThinking(resp.choices?.[0]?.message?.content).clean;
+  const kept = out.split("\n").filter((l) => l.startsWith("- "));
+  if (kept.length >= 5) {
+    await invoke("agent_write", { agent: id, name: "lessons.md", content: kept.join("\n") + "\n" });
+    lessonCounts[id] = kept.length;
+    logEvent(id, "learn", `Tidied memory down to ${kept.length} lessons`);
+  }
+}
+async function recall(id, query) {
+  const words = String(query).toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+  const lessons = (await loadLessons(id)).split("\n").filter((l) => l.startsWith("- "));
+  let runs = [];
+  try {
+    runs = (await invoke("agent_read", { agent: id, name: "runs.jsonl" }))
+      .split("\n").filter(Boolean).slice(-300)
+      .map((l) => { try { const r = JSON.parse(l); return `Past task (${r.at?.slice(0, 10)}, ${r.outcome}): ${r.task} -> ${r.summary}`; } catch { return ""; } });
+  } catch {}
+  const score = (t) => words.reduce((n, w) => n + (t.toLowerCase().includes(w) ? 1 : 0), 0);
+  const hits = [...lessons, ...runs].map((t) => [score(t), t]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]).slice(0, 10);
+  return hits.length ? hits.map(([, t]) => t).join("\n") : "Nothing in memory matches that.";
+}
+
+/** After a task: the agent reviews its own work and saves 0-3 lessons. */
+async function reflect(id, rec, feedback) {
+  const cfg = agentCfg(id);
+  if (!cfg.learn && !feedback) return;
+  if (!feedback && rec.steps < 3 && !rec.errors.length) return; // nothing worth reviewing
+  if (!cfg.endpoint && !engineReady) return;
+  const prevState = status[id].state;
+  setStatus(id, { state: "reflecting", detail: feedback ? "Learning from your feedback" : "Reviewing its own work" });
+  try {
+    const existing = await loadLessons(id);
+    const transcript = [
+      `Task: ${rec.task}`,
+      `Outcome: ${rec.outcome} after ${rec.steps} steps`,
+      rec.errors.length ? `Failures:\n${rec.errors.slice(-8).map((e) => "  " + e).join("\n")}` : "Failures: none",
+      `Tool calls:\n${rec.tools.slice(-25).map((t) => "  " + t).join("\n")}`,
+      `Final answer: ${rec.final.slice(0, 1200)}`,
+      feedback ? `USER FEEDBACK (most important): ${feedback}` : "",
+    ].join("\n").slice(0, 7000);
+    const resp = await invoke("chat", {
+      endpoint: cfg.endpoint,
+      body: {
+        temperature: 0.2,
+        messages: [
+          {
+            role: "system",
+            content: `You are the ${cfg.name} agent reviewing your own finished task to improve next time. Be honest about mistakes.`,
+          },
+          {
+            role: "user",
+            content:
+              `${transcript}\n\nLessons you already have:\n${existing.slice(-3000) || "(none)"}\n\n` +
+              `What should you do differently or keep doing on future tasks? Write 0 to 3 NEW lessons, each one line starting with "- ", ` +
+              `specific and reusable (not about this task's details), in the imperative. ` +
+              (feedback ? "At least one lesson must address the user's feedback. " : "") +
+              `If there is nothing new worth learning, reply with just NONE.`,
+          },
+        ],
+      },
+    });
+    const text = splitThinking(resp.choices?.[0]?.message?.content).clean;
+    const lines = text.split("\n").filter((l) => /^\s*[-*]\s+/.test(l)).slice(0, 3);
+    const saved = await addLessons(id, lines, feedback ? "user feedback" : "");
+    for (const l of saved) logEvent(id, "learn", `Learned: ${l}`);
+    if (!saved.length) logEvent(id, "learn", "Reviewed its work, nothing new to learn");
+  } catch (e) {
+    logEvent(id, "warn", `Couldn't review its work: ${e}`);
+  }
+  setStatus(id, { state: prevState === "reflecting" ? "done" : prevState, detail: status[id].detail });
+}
+
+async function logRun(id, rec) {
+  const line = JSON.stringify({
+    at: new Date().toISOString(), task: rec.task, outcome: rec.outcome, steps: rec.steps,
+    errors: rec.errors.length, summary: rec.final.slice(0, 300),
+  });
+  try { await invoke("agent_append", { agent: id, name: "runs.jsonl", content: line + "\n" }); } catch {}
+}
+
+// ---------- live status ----------
 const STATE_LABEL = {
-  idle: "Idle", thinking: "Thinking", tool: "Working", approval: "Needs approval",
-  delegating: "Delegating", done: "Done", error: "Error", stopped: "Stopped",
+  idle: "Napping", thinking: "Thinking", tool: "Working", approval: "Needs you",
+  delegating: "Coordinating", reflecting: "Learning", done: "Done", error: "Error", stopped: "Stopped",
 };
+const BUSY_STATES = ["thinking", "tool", "approval", "delegating", "reflecting"];
 const status = {};
-for (const id of AGENT_ORDER) status[id] = { state: "idle", task: "", detail: "", step: 0, maxSteps: 0, startedAt: 0, events: [] };
+for (const id of AGENT_ORDER) status[id] = { state: "idle", task: "", detail: "", say: "", step: 0, maxSteps: 0, startedAt: 0, endedAt: 0, events: [], trail: [] };
 
 function setStatus(id, patch) {
   Object.assign(status[id], patch);
@@ -522,8 +710,9 @@ function setStatus(id, patch) {
 }
 function logEvent(id, kind, text) {
   const ev = status[id].events;
-  ev.push({ t: Date.now(), kind, text: String(text).slice(0, 220) });
-  if (ev.length > 40) ev.shift();
+  ev.push({ t: Date.now(), kind, text: String(text).slice(0, 240) });
+  if (ev.length > 60) ev.shift();
+  if (kind === "say") status[id].say = String(text);
   scheduleTeamRender();
 }
 let teamRenderPending = false;
@@ -536,39 +725,57 @@ function scheduleTeamRender() {
   });
 }
 const fmtElapsed = (ms) => {
-  const s = Math.floor(ms / 1000);
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+};
+const fmtAgo = (t) => {
+  const m = Math.floor((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`;
 };
 const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const firstLine = (s, n = 140) => String(s || "").split("\n").find((l) => l.trim())?.trim().slice(0, n) || "";
 
+// ---------- the Kennel (Team screen) ----------
 function buildTeamCards() {
-  const grid = $("teamGrid");
-  grid.innerHTML = "";
   for (const id of AGENT_ORDER) {
     const d = AGENT_DEFS[id];
-    const card = document.createElement("div");
-    card.className = "agent-card" + (id === "lead" ? " lead" : "");
+    const card = document.createElement(id === "lead" ? "section" : "article");
+    card.className = id === "lead" ? "den lead-den" : "den";
     card.id = "team-" + id;
     card.style.setProperty("--agent", d.color);
-    card.innerHTML = `
-      <div class="agent-head">
-        <div class="agent-avatar">${escapeHtml(d.name[0])}</div>
-        <div class="agent-title">
-          <div class="agent-name">${escapeHtml(d.name)}</div>
-          <div class="agent-blurb">${escapeHtml(d.blurb)}</div>
-        </div>
-        <span class="badge" data-f="badge"></span>
-      </div>
-      <div class="agent-task" data-f="task"></div>
-      <div class="agent-meta"><span data-f="detail"></span><span data-f="steps"></span></div>
-      <div class="stepbar"><div class="stepfill" data-f="stepfill"></div></div>
-      <div class="feed" data-f="feed"></div>
-      <div class="agent-actions">
-        <input type="text" placeholder="Give ${escapeHtml(d.name)} a task…" data-f="input" />
+    const controls = `
+      <div class="den-actions">
+        <input type="text" placeholder="${id === "lead" ? "Describe a mission for the team…" : "Give " + escapeHtml(d.name) + " a task…"}" data-f="input" aria-label="Task for ${escapeHtml(d.name)}" />
         <button class="btn small primary" data-f="go">Go</button>
         <button class="btn small ghost" data-f="stop">Stop</button>
-        <button class="btn small ghost" data-f="open">Open chat</button>
-      </div>`;
+        <button class="btn small ghost" data-f="open">Chat</button>
+      </div>
+      <details class="den-activity"><summary>Activity <span data-f="lessons" class="lesson-chip"></span></summary><div class="feed" data-f="feed"></div></details>`;
+    if (id === "lead") {
+      card.innerHTML = `
+        <div class="lead-row">
+          <div class="pup pup-lg" data-f="pup"></div>
+          <div class="lead-main">
+            <div class="den-title"><span class="den-name">${escapeHtml(d.name)}</span><span class="badge" data-f="badge"></span></div>
+            <div class="bubble bubble-lg" data-f="bubble"></div>
+            <div class="den-meta" data-f="meta"></div>
+          </div>
+          <div class="trail-box">
+            <div class="eyebrow">Handoff trail</div>
+            <div class="trail" data-f="trail"></div>
+          </div>
+        </div>${controls}`;
+    } else {
+      card.innerHTML = `
+        <div class="den-title"><span class="den-name">${escapeHtml(d.name)}</span><span class="badge" data-f="badge"></span></div>
+        <div class="pup-box"><div class="pup" data-f="pup"></div></div>
+        <div class="bubble" data-f="bubble"></div>
+        <div class="den-progress" data-f="progress">
+          <div class="den-meta"><span data-f="steps"></span><span data-f="elapsed"></span></div>
+          <div class="stepbar"><div class="stepfill" data-f="stepfill"></div></div>
+        </div>
+        <div class="den-meta" data-f="meta"></div>${controls}`;
+    }
     const f = (k) => card.querySelector(`[data-f="${k}"]`);
     const go = () => {
       const text = f("input").value.trim();
@@ -586,43 +793,83 @@ function buildTeamCards() {
       renderHistory();
       document.querySelector('.nav[data-view="chat"]').click();
     };
-    grid.appendChild(card);
+    (id === "lead" ? $("leadDen") : $("dens")).appendChild(card);
+    f("pup").dataset.sleeping = "";
   }
+  $("newMission").onclick = () => $("team-lead").querySelector('[data-f="input"]').focus();
+}
+
+function bubbleText(id) {
+  const s = status[id];
+  if (s.state === "approval") return `Waiting for your OK: ${s.detail.replace(/^Wants to /, "")}`;
+  if (s.state === "reflecting") return "Looking back at that task to learn from it…";
+  if (BUSY_STATES.includes(s.state)) return s.detail || "On it…";
+  if (s.state === "error") return `Hit a problem: ${s.detail}`;
+  if (s.say) return (s.state === "done" ? "Finished: " : "") + firstLine(s.say, 180);
+  return id === "lead" ? "Give me a mission and I'll put the team on it." : "Napping. Give me a task, or the Lead will.";
 }
 
 function renderTeam() {
-  let active = 0;
+  let busy = 0;
   for (const id of AGENT_ORDER) {
     const card = $("team-" + id);
     if (!card) continue;
     const s = status[id];
     const f = (k) => card.querySelector(`[data-f="${k}"]`);
-    const isRunning = running.has(id) || ["thinking", "tool", "approval", "delegating"].includes(s.state);
-    if (isRunning) active++;
-    card.classList.toggle("active", isRunning);
-    f("badge").className = "badge " + s.state;
-    f("badge").textContent = STATE_LABEL[s.state] || s.state;
-    f("task").textContent = s.task || "No task yet.";
-    f("task").classList.toggle("muted", !s.task);
-    f("detail").textContent = s.detail || "";
-    f("steps").textContent = s.maxSteps
-      ? `step ${s.step}/${s.maxSteps}` + (s.startedAt ? ` · ${fmtElapsed((s.endedAt || Date.now()) - s.startedAt)}` : "")
-      : "";
-    f("stepfill").style.width = s.maxSteps ? Math.min(100, (s.step / s.maxSteps) * 100) + "%" : "0%";
+    const isBusy = running.has(id) || BUSY_STATES.includes(s.state);
+    if (isBusy) busy++;
+    card.classList.toggle("active", isBusy);
+    card.classList.toggle("napping", !isBusy);
+    const pup = f("pup");
+    const sleep = isBusy ? "0" : "1";
+    if (pup.dataset.sleeping !== sleep) {
+      pup.dataset.sleeping = sleep;
+      pup.innerHTML = shibaSvg(id, !isBusy);
+    }
+    f("badge").className = "badge " + (isBusy ? s.state : s.state === "error" ? "error" : s.state === "done" ? "done" : "idle");
+    f("badge").textContent = isBusy || ["done", "error", "stopped"].includes(s.state) ? STATE_LABEL[s.state] : "Napping";
+    f("bubble").textContent = bubbleText(id);
+    const lessons = lessonCounts[id] || 0;
+    f("lessons").textContent = lessons ? `${lessons} lesson${lessons > 1 ? "s" : ""} learned` : "";
+
+    if (id === "lead") {
+      f("meta").textContent = s.task ? `Mission: ${s.task}` + (s.startedAt ? ` · ${fmtElapsed((s.endedAt || Date.now()) - s.startedAt)}` : "") : "No mission yet.";
+      const trail = s.trail;
+      f("trail").innerHTML = trail.length
+        ? trail
+            .map((t, i) => {
+              const c = AGENT_DEFS[t].color;
+              const now = i === trail.length - 1 && running.has(t);
+              return `<span style="color:${c}" class="${now ? "now" : ""}">${escapeHtml(AGENT_DEFS[t].name)}</span>`;
+            })
+            .join('<span class="arrow">→</span>')
+        : '<span class="muted">No handoffs yet</span>';
+    } else {
+      const showProgress = isBusy && s.maxSteps;
+      f("progress").classList.toggle("hidden", !showProgress);
+      if (showProgress) {
+        f("steps").textContent = `step ${s.step} / ${s.maxSteps}`;
+        f("elapsed").textContent = fmtElapsed(Date.now() - s.startedAt);
+        f("stepfill").style.width = Math.min(100, (s.step / s.maxSteps) * 100) + "%";
+      }
+      f("meta").textContent = showProgress
+        ? ""
+        : s.endedAt
+        ? `${STATE_LABEL[s.state] || "Done"} ${fmtAgo(s.endedAt)} · ${s.step} steps`
+        : lessons
+        ? "Ready, with lessons from past work"
+        : "No tasks yet";
+    }
     f("go").disabled = running.has(id);
     f("stop").disabled = !running.has(id);
     const feed = f("feed");
-    const atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 8;
     feed.innerHTML = s.events.length
-      ? s.events
-          .map((e) => `<div class="ev ${e.kind}"><span class="ev-t">${fmtTime(e.t)}</span>${escapeHtml(e.text)}</div>`)
-          .join("")
-      : '<div class="ev muted">Activity shows up here.</div>';
-    if (atBottom) feed.scrollTop = feed.scrollHeight;
+      ? s.events.map((e) => `<div class="ev ${e.kind}"><span class="ev-t">${fmtTime(e.t)}</span>${escapeHtml(e.text)}</div>`).join("")
+      : '<div class="ev muted">Nothing yet.</div>';
+    feed.scrollTop = feed.scrollHeight;
   }
-  $("teamSummary").textContent = active ? `${active} agent${active > 1 ? "s" : ""} working` : "All agents idle";
+  $("teamSummary").textContent = `${busy} working · ${AGENT_ORDER.length - busy} napping`;
 }
-// Keep elapsed timers ticking.
 setInterval(() => {
   if (AGENT_ORDER.some((id) => running.has(id))) scheduleTeamRender();
 }, 1000);
@@ -656,7 +903,7 @@ function showThinking(view, text) {
   add(view, d);
 }
 const shortArgs = (name, args) =>
-  String(name === "run_shell" ? args.command : args.path || args.query || args.url || args.task || JSON.stringify(args));
+  String(name === "run_shell" ? args.command : args.path || args.query || args.url || args.task || args.lesson || JSON.stringify(args));
 function showTool(view, name, args, result, denied) {
   const d = document.createElement("details");
   d.className = "tool" + (denied ? " denied" : "");
@@ -678,6 +925,38 @@ function showDelegation(view, agentId, task) {
   add(view, d);
   return { root: view.root, container: inner };
 }
+function showFeedback(view, id) {
+  const d = document.createElement("div");
+  d.className = "feedback";
+  d.innerHTML = `<span>How did ${escapeHtml(AGENT_DEFS[id].name)} do?</span>
+    <button class="btn small ghost" data-v="good">Good</button>
+    <button class="btn small ghost" data-v="bad">Needs work</button>
+    <span class="fb-more hidden"><input type="text" placeholder="What should it do differently?" aria-label="Feedback" /><button class="btn small primary">Teach it</button></span>
+    <span class="fb-done muted"></span>`;
+  const rec = lastRecord[id];
+  const done = (msg) => {
+    d.querySelectorAll("button, .fb-more").forEach((b) => b.classList.add("hidden"));
+    d.querySelector(".fb-done").textContent = msg;
+  };
+  d.querySelector('[data-v="good"]').onclick = async () => {
+    done("Thanks, noted.");
+    try { await invoke("agent_append", { agent: id, name: "runs.jsonl", content: JSON.stringify({ at: new Date().toISOString(), feedback: "good", task: rec?.task }) + "\n" }); } catch {}
+  };
+  d.querySelector('[data-v="bad"]').onclick = () => {
+    d.querySelector(".fb-more").classList.remove("hidden");
+    d.querySelector(".fb-more input").focus();
+  };
+  const teach = async () => {
+    const text = d.querySelector(".fb-more input").value.trim();
+    if (!text || !rec) return;
+    done(`${AGENT_DEFS[id].name} is learning from that…`);
+    await reflect(id, rec, text);
+    done(`${AGENT_DEFS[id].name} saved it to its lessons.`);
+  };
+  d.querySelector(".fb-more button").onclick = teach;
+  d.querySelector(".fb-more input").addEventListener("keydown", (e) => e.key === "Enter" && teach());
+  add(view, d);
+}
 
 // Typing indicator per running chat.
 const typingText = {};
@@ -695,25 +974,35 @@ function placeTyping(root) {
     el.className = "typing";
   }
   el.textContent = typingText[root] || "Working…";
-  $("messages").appendChild(el); // keep it last
+  $("messages").appendChild(el);
 }
 
 // ---------- agent loop ----------
-const running = new Set(); // agents currently running (top-level or delegated)
-const stopFlags = {}; // per top-level run
-const histories = store.get("histories", {}); // per agent, OpenAI-format messages without the system prompt
+const running = new Set();
+const stopFlags = {};
+const lastRecord = {};
+let lastTps = 0;
+const histories = store.get("histories", {});
 const historyOf = (id) => (histories[id] ||= []);
 const saveHistories = () => {
   for (const k of Object.keys(histories)) histories[k] = histories[k].slice(-300);
   store.set("histories", histories);
 };
 
-function systemPrompt(cfg) {
-  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC.\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}`;
+function systemPrompt(cfg, lessons) {
+  const learned = lessons.trim()
+    ? `\n\nLessons you have learned from past tasks (follow them):\n${lessons.trim().slice(-4000)}`
+    : "";
+  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC.\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}${learned}`;
 }
 
+const CHANGES = new Set(["write_file", "edit_file", "delete_path"]);
+const failed = (name, result) =>
+  result.startsWith("ERROR") || (name === "run_shell" && !/^exit code: 0\b/.test(result));
+
 /**
- * Runs one agent until it answers without tool calls (or hits its step limit).
+ * Runs one agent until it answers without tool calls (or hits its step limit),
+ * correcting itself along the way, then reviews its work to learn.
  * Mutates `history`. Returns the agent's final text.
  */
 async function runAgent(agentId, history, view, depth, task) {
@@ -724,22 +1013,31 @@ async function runAgent(agentId, history, view, depth, task) {
   if (!cfg.endpoint && !engineReady)
     throw new Error("The engine isn't ready. Start a model on the Models tab (or give this agent its own server on the Agents tab).");
   running.add(agentId);
-  setStatus(agentId, { state: "thinking", task, detail: "", step: 0, maxSteps: cfg.maxSteps, startedAt: Date.now(), endedAt: 0 });
+  setStatus(agentId, { state: "thinking", task, detail: "Reading the task…", step: 0, maxSteps: cfg.maxSteps, startedAt: Date.now(), endedAt: 0, ...(agentId === "lead" ? { trail: [] } : {}) });
   logEvent(agentId, "start", depth ? `Task from Lead: ${task}` : `Task: ${task}`);
+  const lessons = await loadLessons(agentId);
+  const rec = { task, steps: 0, errors: [], tools: [], final: "", outcome: "done" };
+  const callCounts = {};
+  let blocked = 0;
+  let unverified = false; // changed files without running anything since
+  let verifyNudged = false;
   let lastText = "";
   try {
     for (let step = 1; step <= cfg.maxSteps; step++) {
+      rec.steps = step;
       if (stopped()) {
+        rec.outcome = "stopped";
         setStatus(agentId, { state: "stopped", detail: "Stopped by you", endedAt: Date.now() });
         logEvent(agentId, "warn", "Stopped");
-        return lastText || "(stopped by user)";
+        return (rec.final = lastText || "(stopped by user)");
       }
       setStatus(agentId, { state: "thinking", step, detail: "Thinking…" });
       setTyping(root, `${cfg.name} is thinking…`);
-      const messages = fitContext([{ role: "system", content: systemPrompt(cfg) }, ...history], cfg.ctx, 2500);
+      const messages = fitContext([{ role: "system", content: systemPrompt(cfg, lessons) }, ...history], cfg.ctx, 2500);
       const body = { messages, temperature: cfg.temperature };
       if (settings.toolsOn) body.tools = toolsFor(cfg).filter((t) => depth === 0 || t.function.name !== "delegate");
       const resp = await invoke("chat", { body, endpoint: cfg.endpoint });
+      if (resp.timings?.predicted_per_second) lastTps = resp.timings.predicted_per_second;
       const msg = resp.choices?.[0]?.message || {};
       const { thinking, clean } = splitThinking(msg.content);
       showThinking(view, msg.reasoning_content || thinking);
@@ -753,7 +1051,19 @@ async function runAgent(agentId, history, view, depth, task) {
         showText(view, "assistant", clean, agentId);
         logEvent(agentId, "say", clean);
       }
+
       if (!msg.tool_calls?.length) {
+        // Self-check: don't finish on untested changes.
+        if (unverified && !verifyNudged && ["code", "build"].includes(agentId) && settings.toolsOn && step < cfg.maxSteps) {
+          verifyNudged = true;
+          const nudge =
+            "[Self-check] You changed files but haven't run, built or tested anything since. Verify your work now (build, run the tests, or run the program), fix any problems you find, then give your final report. If verifying is impossible here, say exactly why.";
+          history.push({ role: "user", content: nudge });
+          logEvent(agentId, "warn", "Self-check: verifying before finishing");
+          showText(view, "note", "Self-check: asked to verify its changes before finishing.");
+          continue;
+        }
+        rec.final = lastText;
         setStatus(agentId, { state: "done", detail: "Finished", endedAt: Date.now() });
         logEvent(agentId, "done", "Finished");
         return lastText;
@@ -765,8 +1075,25 @@ async function runAgent(agentId, history, view, depth, task) {
         try { args = JSON.parse(tc.function?.arguments || "{}"); } catch {}
         let result;
         let denied = false;
+        const key = name + JSON.stringify(args);
+        callCounts[key] = (callCounts[key] || 0) + 1;
 
-        if (name === "delegate") {
+        if (callCounts[key] >= 3 && !["recall", "list_dir", "read_file"].includes(name)) {
+          result = "BLOCKED by self-check: you've already made this exact call twice. Repeating it won't help. Read the earlier results, figure out what's actually wrong, and try a different approach.";
+          rec.errors.push(`Repeated ${name} ${shortArgs(name, args).slice(0, 80)}`);
+          logEvent(agentId, "warn", `Self-check: blocked a repeated ${name}`);
+          showTool(view, name, args, result, false);
+          blocked++;
+        } else if (name === "save_lesson") {
+          const saved = await addLessons(agentId, [String(args.lesson || "")], "");
+          result = saved.length ? "Saved to your lessons." : "Already known (not saved again).";
+          if (saved.length) logEvent(agentId, "learn", `Learned: ${saved[0]}`);
+          showTool(view, name, args, result, false);
+        } else if (name === "recall") {
+          result = await recall(agentId, args.query || "");
+          logEvent(agentId, "tool", `recall ${args.query || ""}`);
+          showTool(view, name, args, result, false);
+        } else if (name === "delegate") {
           const target = AGENT_DEFS[args.agent] && args.agent !== "lead" ? args.agent : null;
           if (!target || !args.task) {
             result = "ERROR: delegate needs agent (research, code, build or security) and task.";
@@ -775,7 +1102,8 @@ async function runAgent(agentId, history, view, depth, task) {
             result = `ERROR: the ${target} agent is busy with another task. Wait for it or choose another agent.`;
             showTool(view, name, args, result, false);
           } else {
-            setStatus(agentId, { state: "delegating", detail: `Waiting on ${AGENT_DEFS[target].name}` });
+            status[agentId].trail.push(target);
+            setStatus(agentId, { state: "delegating", detail: `${AGENT_DEFS[target].name} is on it: ${args.task.slice(0, 100)}` });
             logEvent(agentId, "tool", `→ ${AGENT_DEFS[target].name}: ${args.task}`);
             const sub = showDelegation(view, target, args.task);
             try {
@@ -791,38 +1119,64 @@ async function runAgent(agentId, history, view, depth, task) {
           const needsOk = settings.approval === "all" || (settings.approval === "risky" && RISKY.has(name));
           let ok = !stopped();
           if (ok && needsOk) {
-            setStatus(agentId, { state: "approval", detail: `Wants to ${name}` });
+            setStatus(agentId, { state: "approval", detail: `Wants to ${name.replace("_", " ")}: ${shortArgs(name, args).slice(0, 80)}` });
             setTyping(root, `${cfg.name} is waiting for your approval…`);
             ok = await askApproval(cfg.name, name, args);
           }
           if (!ok) {
             denied = true;
-            result = "DENIED: the user did not allow this action.";
+            result = "DENIED: the user did not allow this action. Don't retry it; find another way or explain what you need.";
             invoke("tool_denied", { name, args });
             logEvent(agentId, "warn", `${name} denied`);
           } else {
-            setStatus(agentId, { state: "tool", detail: `${name}: ${shortArgs(name, args).slice(0, 80)}` });
+            setStatus(agentId, { state: "tool", detail: `${name.replace("_", " ")}: ${shortArgs(name, args).slice(0, 90)}` });
             setTyping(root, `${cfg.name} is running ${name}…`);
             logEvent(agentId, "tool", `${name} ${shortArgs(name, args)}`);
             result = await invoke("run_tool", { name, args, workspace: settings.workspace, restrict: settings.restrict });
-            logEvent(agentId, result.startsWith("ERROR") ? "error" : "result", result.split("\n")[0]);
+            const bad = failed(name, result);
+            if (CHANGES.has(name) && !bad) unverified = true;
+            if (name === "run_shell") unverified = false;
+            logEvent(agentId, bad ? "error" : "result", firstLine(result));
+            if (bad) {
+              rec.errors.push(`${name} ${shortArgs(name, args).slice(0, 80)}: ${firstLine(result.replace(/^exit code: \d+\n?/, ""), 160)}`);
+              result += "\n\n[Self-check: that failed. Read the error and work out the cause (wrong path? missing dependency? bad syntax?) before your next step. Don't repeat the same call unchanged.]";
+            }
           }
           showTool(view, name, args, result, denied);
         }
+        rec.tools.push(`${name} ${shortArgs(name, args).slice(0, 80)} -> ${firstLine(result, 100)}`);
         history.push({ role: "tool", tool_call_id: tc.id, content: result });
         saveHistories();
+      }
+      if (blocked >= 3) {
+        const note = `${cfg.name} got stuck repeating the same action, so it stopped instead of wasting steps. It will review what went wrong.`;
+        showText(view, "error", note);
+        rec.outcome = "stuck in a loop";
+        setStatus(agentId, { state: "stopped", detail: "Stuck in a loop", endedAt: Date.now() });
+        logEvent(agentId, "warn", "Stopped: stuck repeating itself");
+        return (rec.final = (lastText ? lastText + "\n\n" : "") + note);
       }
     }
     const note = `Stopped after ${cfg.maxSteps} steps (raise "Max steps" on the Agents tab).`;
     showText(view, "error", note);
+    rec.outcome = "step limit";
     setStatus(agentId, { state: "stopped", detail: "Step limit reached", endedAt: Date.now() });
     logEvent(agentId, "warn", note);
-    return (lastText ? lastText + "\n\n" : "") + note;
+    return (rec.final = (lastText ? lastText + "\n\n" : "") + note);
   } catch (e) {
+    rec.outcome = "error";
+    rec.final = String(e);
+    rec.errors.push(String(e).slice(0, 200));
     setStatus(agentId, { state: "error", detail: String(e).slice(0, 120), endedAt: Date.now() });
     logEvent(agentId, "error", String(e));
     throw e;
   } finally {
+    lastRecord[agentId] = rec;
+    logRun(agentId, rec);
+    if (rec.outcome !== "error" || rec.steps > 1) {
+      setTyping(root, `${cfg.name} is reviewing its work…`);
+      await reflect(agentId, rec);
+    }
     running.delete(agentId);
     scheduleTeamRender();
   }
@@ -839,6 +1193,7 @@ async function startRun(id, text) {
   updateChatButtons();
   try {
     await runAgent(id, history, view, 0, text);
+    showFeedback(view, id);
   } catch (e) {
     showText(view, "error", String(e));
   }
@@ -877,12 +1232,12 @@ function renderHistory() {
   const history = historyOf(id);
   if (!history.length) {
     const d = AGENT_DEFS[id];
-    box.innerHTML = `<div class="empty" id="emptyState"><h2 style="color:${d.color}">${escapeHtml(d.name)} agent</h2><p>${escapeHtml(d.blurb)}</p><p>Start a model on the <b>Models</b> tab and pick a workspace folder in <b>Settings</b>. Each agent keeps its own conversation; watch them all on the <b>Team</b> tab.</p></div>`;
+    box.innerHTML = `<div class="empty" id="emptyState"><div class="pup pup-lg" style="--agent:${d.color}">${shibaSvg(id, false)}</div><h2 style="color:${d.color}">${escapeHtml(d.name)}</h2><p>${escapeHtml(d.blurb)}</p><p>Start a model on the <b>Models</b> tab and pick a workspace folder in <b>Settings</b>. Each agent keeps its own conversation; see them all in the <b>Kennel</b>.</p></div>`;
   } else {
     const results = {};
     for (const m of history) if (m.role === "tool") results[m.tool_call_id] = m.content;
     for (const m of history) {
-      if (m.role === "user") showText(view, "user", m.content);
+      if (m.role === "user") showText(view, m.content.startsWith("[Self-check]") ? "note" : "user", m.content.startsWith("[Self-check]") ? "Self-check: asked to verify its changes before finishing." : m.content);
       if (m.role === "assistant") {
         if (m.content) showText(view, "assistant", m.content, id);
         for (const tc of m.tool_calls || []) {
@@ -924,7 +1279,7 @@ $("newChat").addEventListener("click", () => {
   if (running.has(id)) return;
   histories[id] = [];
   saveHistories();
-  status[id] = { state: "idle", task: "", detail: "", step: 0, maxSteps: 0, startedAt: 0, events: [] };
+  status[id] = { state: "idle", task: "", detail: "", say: "", step: 0, maxSteps: 0, startedAt: 0, endedAt: 0, events: [], trail: [] };
   renderHistory();
   scheduleTeamRender();
 });
@@ -936,6 +1291,7 @@ $("newChat").addEventListener("click", () => {
   renderAgentPicker();
   renderAgentsView();
   buildTeamCards();
+  await Promise.all(AGENT_ORDER.map(loadLessons));
   renderTeam();
   renderHistory();
   try {
