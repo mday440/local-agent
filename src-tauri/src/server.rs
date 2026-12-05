@@ -86,7 +86,9 @@ pub fn start_server(
         .args(["--port", &PORT.to_string()])
         .args(["-c", &ctx.to_string()])
         .args(["-ngl", &gpu_layers.to_string()])
-        .arg("--jinja");
+        .arg("--jinja")
+        // One request at a time with the full context (agents take turns on the GPU).
+        .args(["-np", "1"]);
     if let Some(extra) = extra_args {
         cmd.args(extra.split_whitespace());
     }
@@ -174,17 +176,47 @@ pub fn server_log(app: AppHandle) -> String {
     String::from_utf8_lossy(&buf).to_string()
 }
 
-/// Sends one chat-completions request (OpenAI format) to the local engine.
+/// Where an agent sends its requests. Empty URL = the built-in local engine.
+#[derive(serde::Deserialize, Default)]
+pub struct Endpoint {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default)]
+    model: String,
+}
+
+/// Sends one chat-completions request (OpenAI format) to the local engine,
+/// or to another OpenAI-compatible server if the agent has one set.
 #[tauri::command]
-pub async fn chat(body: Value) -> Result<Value, String> {
+pub async fn chat(mut body: Value, endpoint: Option<Endpoint>) -> Result<Value, String> {
+    let ep = endpoint.unwrap_or_default();
+    let url = if ep.url.trim().is_empty() {
+        format!("{}/v1/chat/completions", base_url())
+    } else {
+        let base = ep.url.trim().trim_end_matches('/');
+        if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        }
+    };
+    if !ep.model.trim().is_empty() {
+        body["model"] = Value::String(ep.model.trim().to_string());
+    }
     let client = reqwest::Client::new();
-    let resp = client
-        .post(format!("{}/v1/chat/completions", base_url()))
+    let mut req = client
+        .post(&url)
         .json(&body)
-        .timeout(Duration::from_secs(900))
+        .timeout(Duration::from_secs(1800));
+    if !ep.api_key.trim().is_empty() {
+        req = req.bearer_auth(ep.api_key.trim());
+    }
+    let resp = req
         .send()
         .await
-        .map_err(|e| format!("Engine not reachable: {e}"))?;
+        .map_err(|e| format!("Model server not reachable ({url}): {e}"))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {

@@ -153,6 +153,43 @@ fn strip_html(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+const SKIP_DIRS: &[&str] = &[
+    ".git", "node_modules", "target", "dist", "build", "__pycache__", ".venv", "venv", ".next", "bin", "obj",
+];
+
+/// Pulls (title, url, snippet) out of DuckDuckGo's HTML results page.
+fn parse_ddg(html: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for chunk in html.split("class=\"result__a\"").skip(1) {
+        let href = chunk
+            .split("href=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .replace("&amp;", "&");
+        let title = chunk
+            .split_once('>')
+            .map(|(_, rest)| rest.split("</a>").next().unwrap_or(""))
+            .unwrap_or("");
+        let snippet = chunk
+            .split("class=\"result__snippet\"")
+            .nth(1)
+            .and_then(|s| s.split_once('>'))
+            .map(|(_, rest)| rest.split("</a>").next().unwrap_or(""))
+            .unwrap_or("");
+        let full = if href.starts_with("//") { format!("https:{href}") } else { href.clone() };
+        let real = reqwest::Url::parse(&full)
+            .ok()
+            .and_then(|u| u.query_pairs().find(|(k, _)| k == "uddg").map(|(_, v)| v.to_string()))
+            .unwrap_or(full);
+        if real.contains("duckduckgo.com/y.js") {
+            continue; // ads
+        }
+        out.push((strip_html(title), real, strip_html(snippet)));
+    }
+    out
+}
+
 async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Result<String, String> {
     match name {
         "list_dir" => {
@@ -186,6 +223,117 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             }
             std::fs::write(&path, content).map_err(|e| format!("{}: {e}", path.display()))?;
             Ok(format!("Wrote {} bytes to {}", content.len(), path.display()))
+        }
+        "edit_file" => {
+            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            let old = arg(args, "old_text")?;
+            let new = args.get("new_text").and_then(|v| v.as_str()).unwrap_or("");
+            let all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
+            if old.is_empty() {
+                return Err("old_text can't be empty. Use write_file to create a file.".into());
+            }
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            // Tolerate Windows line endings in the file when the model sends \n.
+            let crlf = text.contains("\r\n") && !old.contains("\r\n");
+            let (old_s, new_s) = if crlf {
+                (old.replace('\n', "\r\n"), new.replace('\n', "\r\n"))
+            } else {
+                (old.to_string(), new.to_string())
+            };
+            let count = text.matches(&old_s).count();
+            if count == 0 {
+                return Err("old_text was not found in the file. Read the file again and copy the exact text.".into());
+            }
+            if count > 1 && !all {
+                return Err(format!(
+                    "old_text appears {count} times. Include more surrounding lines to make it unique, or set replace_all."
+                ));
+            }
+            let updated = if all { text.replace(&old_s, &new_s) } else { text.replacen(&old_s, &new_s, 1) };
+            std::fs::write(&path, updated).map_err(|e| e.to_string())?;
+            Ok(format!("Edited {} ({} replacement{})", path.display(), if all { count } else { 1 }, if all && count > 1 { "s" } else { "" }))
+        }
+        "search_files" => {
+            let pattern = arg(args, "pattern")?;
+            let root = resolve(workspace, args.get("path").and_then(|v| v.as_str()).unwrap_or("."), restrict)?;
+            let ext = args.get("file_ext").and_then(|v| v.as_str()).map(|s| s.trim_start_matches('.').to_lowercase());
+            let re = regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .or_else(|_| regex::RegexBuilder::new(&regex::escape(pattern)).case_insensitive(true).build())
+                .map_err(|e| e.to_string())?;
+            let mut hits = Vec::new();
+            let mut stack = vec![root.clone()];
+            let mut files_seen = 0usize;
+            'walk: while let Some(dir) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                for e in entries.flatten() {
+                    let p = e.path();
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let Ok(ft) = e.file_type() else { continue };
+                    if ft.is_dir() {
+                        if !SKIP_DIRS.contains(&name.as_str()) {
+                            stack.push(p);
+                        }
+                        continue;
+                    }
+                    if let Some(want) = &ext {
+                        let has = p.extension().and_then(|x| x.to_str()).map(|x| x.to_lowercase());
+                        if has.as_deref() != Some(want.as_str()) {
+                            continue;
+                        }
+                    }
+                    if e.metadata().map(|m| m.len() > 2_000_000).unwrap_or(true) {
+                        continue;
+                    }
+                    files_seen += 1;
+                    if files_seen > 20_000 {
+                        break 'walk;
+                    }
+                    let Ok(bytes) = std::fs::read(&p) else { continue };
+                    if bytes.iter().take(4096).any(|b| *b == 0) {
+                        continue;
+                    }
+                    let text = String::from_utf8_lossy(&bytes);
+                    let rel = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
+                    for (i, line) in text.lines().enumerate() {
+                        if re.is_match(line) {
+                            let line: String = line.trim().chars().take(200).collect();
+                            hits.push(format!("{rel}:{}: {line}", i + 1));
+                            if hits.len() >= 200 {
+                                break 'walk;
+                            }
+                        }
+                    }
+                }
+            }
+            if hits.is_empty() {
+                Ok(format!("No matches for {pattern:?} in {}", root.display()))
+            } else {
+                Ok(format!("{} match(es):\n{}", hits.len(), hits.join("\n")))
+            }
+        }
+        "web_search" => {
+            let query = arg(args, "query")?;
+            let url = reqwest::Url::parse_with_params("https://html.duckduckgo.com/html/", &[("q", query)])
+                .map_err(|e| e.to_string())?;
+            let client = reqwest::Client::builder()
+                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+                .timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let html = client.get(url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+            let results = parse_ddg(&html);
+            if results.is_empty() {
+                return Err("No results (the search service may be rate-limiting). Try fetch_url on a known site instead.".into());
+            }
+            Ok(results
+                .iter()
+                .take(10)
+                .enumerate()
+                .map(|(i, (t, u, s))| format!("{}. {t}\n   {u}\n   {s}", i + 1))
+                .collect::<Vec<_>>()
+                .join("\n"))
         }
         "delete_path" => {
             let path = resolve(workspace, arg(args, "path")?, restrict)?;

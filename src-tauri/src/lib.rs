@@ -91,7 +91,7 @@ pub fn run() {
             tools::tool_denied,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Local Agent");
+        .expect("error while building Shiba10G");
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {

@@ -3,20 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Local Agent</title>
+  <title>Shiba10G</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <aside class="sidebar">
     <div class="brand">
-      <div class="logo"></div>
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M10 8 L26 22 L38 22 L54 8 L56 36 C56 50 45 58 32 58 C19 58 8 50 8 36 Z" fill="#f0892f"/>
+        <path d="M16 38 C16 48 23 54 32 54 C41 54 48 48 48 38 C44 42 38 43 32 43 C26 43 20 42 16 38 Z" fill="#fbe9d4"/>
+        <path d="M14 14 L22 22 L15 26 Z M50 14 L42 22 L49 26 Z" fill="#fbe9d4" opacity="0.85"/>
+        <circle cx="23" cy="33" r="3" fill="#1d1916"/><circle cx="41" cy="33" r="3" fill="#1d1916"/>
+        <path d="M29 42 h6 l-3 3 z" fill="#1d1916"/>
+      </svg>
       <div>
-        <div class="brand-name">Local Agent</div>
+        <div class="brand-name">Shiba10G</div>
         <div class="brand-sub" id="appVersion"></div>
       </div>
     </div>
     <nav>
-      <button class="nav active" data-view="chat">Chat</button>
+      <button class="nav active" data-view="team">Team</button>
+      <button class="nav" data-view="chat">Chat</button>
+      <button class="nav" data-view="agents">Agents</button>
       <button class="nav" data-view="models">Models</button>
       <button class="nav" data-view="settings">Settings</button>
       <button class="nav" data-view="logs">Logs</button>
@@ -28,27 +36,45 @@
   </aside>
 
   <main>
-    <!-- CHAT -->
-    <section class="view active" id="view-chat">
+    <!-- TEAM -->
+    <section class="view active" id="view-team">
       <header class="topbar">
-        <h1>Chat</h1>
+        <h1>Team</h1>
+        <div class="topbar-actions"><span class="status-text" id="teamSummary"></span></div>
+      </header>
+      <div class="scroll">
+        <div class="team-grid" id="teamGrid"></div>
+      </div>
+    </section>
+
+    <!-- CHAT -->
+    <section class="view" id="view-chat">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1>Chat with</h1>
+          <select id="agentSelect"></select>
+        </div>
         <div class="topbar-actions">
           <label class="toggle"><input type="checkbox" id="toolsOn" checked /> Tools</label>
           <button class="btn ghost" id="newChat">New chat</button>
         </div>
       </header>
-      <div class="messages" id="messages">
-        <div class="empty" id="emptyState">
-          <h2>Your model, your machine.</h2>
-          <p>Load a model on the <b>Models</b> tab, pick a workspace folder in <b>Settings</b>, then start chatting. The agent can read and write files, run commands and fetch web pages.</p>
-        </div>
-      </div>
+      <div class="messages" id="messages"></div>
       <div class="composer">
         <textarea id="input" rows="3" placeholder="Message the agent… (Enter to send, Shift+Enter for a new line)"></textarea>
         <div class="composer-actions">
           <button class="btn ghost" id="stopBtn" disabled>Stop</button>
           <button class="btn primary" id="sendBtn">Send</button>
         </div>
+      </div>
+    </section>
+
+    <!-- AGENTS -->
+    <section class="view" id="view-agents">
+      <header class="topbar"><h1>Agents</h1></header>
+      <div class="scroll">
+        <p class="hint">Each agent can use the built-in engine or its own OpenAI-compatible server (llama-server, LM Studio or vLLM on another PC, or a rented GPU). Give the Code agent the strongest model you have.</p>
+        <div id="agentCards" class="stack"></div>
       </div>
     </section>
 
@@ -66,7 +92,7 @@
           </div>
           <div class="row">
             <label>Context size
-              <input type="number" id="ctxSize" value="8192" min="512" step="512" />
+              <input type="number" id="ctxSize" value="16384" min="512" step="512" />
             </label>
             <label>GPU layers
               <input type="number" id="gpuLayers" value="99" min="0" />
@@ -75,7 +101,7 @@
               <input type="text" id="extraArgs" placeholder="e.g. --flash-attn on" />
             </label>
           </div>
-          <p class="hint">GPU layers 99 = everything on the graphics card. If a model is too big for your VRAM, lower it (e.g. 20) to split it with system RAM — slower, but it runs.</p>
+          <p class="hint">GPU layers 99 = everything on the graphics card. If a model is too big for your VRAM, lower it (e.g. 20) to split it with system RAM — slower, but it runs. Agents doing long coding jobs need a bigger context; if loading fails, lower the context size.</p>
           <div class="row">
             <button class="btn primary" id="startEngine">Start</button>
             <button class="btn ghost" id="stopEngine">Stop</button>
@@ -114,7 +140,7 @@
         <div class="card">
           <h3>Workspace</h3>
           <div class="row">
-            <label class="grow">Folder the agent works in
+            <label class="grow">Folder the agents work in
               <input type="text" id="workspace" readonly placeholder="No folder picked" />
             </label>
             <button class="btn" id="pickWorkspace">Pick folder…</button>
@@ -124,26 +150,13 @@
         </div>
         <div class="card">
           <h3>Approvals</h3>
-          <label>Ask before the agent…
+          <label>Ask before an agent…
             <select id="approval">
-              <option value="risky">Writes files, deletes, or runs commands (recommended)</option>
+              <option value="risky">Writes or edits files, deletes, or runs commands (recommended)</option>
               <option value="all">Uses any tool</option>
               <option value="none">Never ask — fully automatic</option>
             </select>
           </label>
-          <div class="row">
-            <label>Max tool steps per message
-              <input type="number" id="maxSteps" value="15" min="1" max="100" />
-            </label>
-            <label>Temperature
-              <input type="number" id="temperature" value="0.6" min="0" max="2" step="0.1" />
-            </label>
-          </div>
-        </div>
-        <div class="card">
-          <h3>System prompt</h3>
-          <textarea id="systemPrompt" rows="10"></textarea>
-          <div class="row"><button class="btn ghost" id="resetPrompt">Reset to default</button></div>
         </div>
       </div>
     </section>
@@ -182,6 +195,7 @@
     </div>
   </div>
 
+  <script src="agents.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

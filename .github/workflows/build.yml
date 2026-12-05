@@ -61,7 +61,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: LocalAgent-Windows-Installer
+          name: Shiba10G-Windows-Installer
           path: src-tauri/target/release/bundle/nsis/*.exe
 
       - name: Publish release (tags only)
