@@ -1,0 +1,101 @@
+mod models;
+mod server;
+mod tools;
+
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, RunEvent};
+use tauri_plugin_dialog::DialogExt;
+
+/// Folder where the app keeps models, logs and settings
+/// (%APPDATA%\com.mday440.localagent on Windows).
+pub fn data_dir(app: &AppHandle) -> PathBuf {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+#[tauri::command]
+fn pick_folder(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .blocking_pick_folder()
+        .map(|p| p.to_string())
+}
+
+#[tauri::command]
+fn pick_gguf(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .add_filter("GGUF model", &["gguf"])
+        .blocking_pick_file()
+        .map(|p| p.to_string())
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    let prog = "explorer";
+    #[cfg(target_os = "macos")]
+    let prog = "open";
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let prog = "xdg-open";
+    std::process::Command::new(prog)
+        .arg(&path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle) -> serde_json::Value {
+    let llama = server::find_server(&app);
+    let version = llama
+        .as_ref()
+        .and_then(|p| p.parent().map(|d| d.join("VERSION.txt")))
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    serde_json::json!({
+        "dataDir": data_dir(&app).to_string_lossy(),
+        "modelsDir": models::models_dir(&app).to_string_lossy(),
+        "toolLog": tools::log_path(&app).to_string_lossy(),
+        "llamaFound": llama.is_some(),
+        "llamaVersion": version.trim(),
+        "appVersion": app.package_info().version.to_string(),
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(server::ServerState::default())
+        .manage(models::DownloadState::default())
+        .invoke_handler(tauri::generate_handler![
+            pick_folder,
+            pick_gguf,
+            open_folder,
+            app_info,
+            server::start_server,
+            server::stop_server,
+            server::server_status,
+            server::server_log,
+            server::chat,
+            models::list_models,
+            models::download_model,
+            models::cancel_download,
+            models::delete_model,
+            tools::run_tool,
+            tools::tool_denied,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Local Agent");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            server::shutdown(handle);
+        }
+    });
+}

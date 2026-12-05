@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Agent</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo"></div>
+      <div>
+        <div class="brand-name">Local Agent</div>
+        <div class="brand-sub" id="appVersion"></div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav active" data-view="chat">Chat</button>
+      <button class="nav" data-view="models">Models</button>
+      <button class="nav" data-view="settings">Settings</button>
+      <button class="nav" data-view="logs">Logs</button>
+    </nav>
+    <div class="engine-box">
+      <div class="engine-row"><span class="dot" id="engineDot"></span><span id="engineText">Engine stopped</span></div>
+      <div class="engine-model" id="engineModel"></div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- CHAT -->
+    <section class="view active" id="view-chat">
+      <header class="topbar">
+        <h1>Chat</h1>
+        <div class="topbar-actions">
+          <label class="toggle"><input type="checkbox" id="toolsOn" checked /> Tools</label>
+          <button class="btn ghost" id="newChat">New chat</button>
+        </div>
+      </header>
+      <div class="messages" id="messages">
+        <div class="empty" id="emptyState">
+          <h2>Your model, your machine.</h2>
+          <p>Load a model on the <b>Models</b> tab, pick a workspace folder in <b>Settings</b>, then start chatting. The agent can read and write files, run commands and fetch web pages.</p>
+        </div>
+      </div>
+      <div class="composer">
+        <textarea id="input" rows="3" placeholder="Message the agent… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div class="composer-actions">
+          <button class="btn ghost" id="stopBtn" disabled>Stop</button>
+          <button class="btn primary" id="sendBtn">Send</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODELS -->
+    <section class="view" id="view-models">
+      <header class="topbar"><h1>Models</h1></header>
+      <div class="scroll">
+        <div class="card">
+          <h3>Run a model</h3>
+          <div class="row">
+            <label class="grow">Model
+              <select id="modelSelect"></select>
+            </label>
+            <button class="btn ghost" id="browseModel">Browse…</button>
+          </div>
+          <div class="row">
+            <label>Context size
+              <input type="number" id="ctxSize" value="8192" min="512" step="512" />
+            </label>
+            <label>GPU layers
+              <input type="number" id="gpuLayers" value="99" min="0" />
+            </label>
+            <label class="grow">Extra engine options
+              <input type="text" id="extraArgs" placeholder="e.g. --flash-attn on" />
+            </label>
+          </div>
+          <p class="hint">GPU layers 99 = everything on the graphics card. If a model is too big for your VRAM, lower it (e.g. 20) to split it with system RAM — slower, but it runs.</p>
+          <div class="row">
+            <button class="btn primary" id="startEngine">Start</button>
+            <button class="btn ghost" id="stopEngine">Stop</button>
+            <span class="status-text" id="engineMsg"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Download a model</h3>
+          <div class="presets" id="presets"></div>
+          <div class="row">
+            <label class="grow">Any GGUF link (Hugging Face "resolve" URL)
+              <input type="text" id="customUrl" placeholder="https://huggingface.co/…/resolve/main/model-Q4_K_M.gguf" />
+            </label>
+            <button class="btn" id="customDownload">Download</button>
+          </div>
+          <div class="progress hidden" id="dlBox">
+            <div class="progress-label"><span id="dlName"></span><span id="dlPct"></span></div>
+            <div class="bar"><div class="fill" id="dlFill"></div></div>
+            <button class="btn ghost small" id="dlCancel">Cancel</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Installed models</h3>
+          <div id="installed"></div>
+          <div class="row"><button class="btn ghost" id="openModels">Open models folder</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings">
+      <header class="topbar"><h1>Settings</h1></header>
+      <div class="scroll">
+        <div class="card">
+          <h3>Workspace</h3>
+          <div class="row">
+            <label class="grow">Folder the agent works in
+              <input type="text" id="workspace" readonly placeholder="No folder picked" />
+            </label>
+            <button class="btn" id="pickWorkspace">Pick folder…</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="restrict" checked /> Restrict file tools to the workspace folder</label>
+          <p class="hint">Shell commands start in the workspace but can reach anything your Windows account can. Approvals below are your safety net.</p>
+        </div>
+        <div class="card">
+          <h3>Approvals</h3>
+          <label>Ask before the agent…
+            <select id="approval">
+              <option value="risky">Writes files, deletes, or runs commands (recommended)</option>
+              <option value="all">Uses any tool</option>
+              <option value="none">Never ask — fully automatic</option>
+            </select>
+          </label>
+          <div class="row">
+            <label>Max tool steps per message
+              <input type="number" id="maxSteps" value="15" min="1" max="100" />
+            </label>
+            <label>Temperature
+              <input type="number" id="temperature" value="0.6" min="0" max="2" step="0.1" />
+            </label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>System prompt</h3>
+          <textarea id="systemPrompt" rows="10"></textarea>
+          <div class="row"><button class="btn ghost" id="resetPrompt">Reset to default</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOGS -->
+    <section class="view" id="view-logs">
+      <header class="topbar">
+        <h1>Logs</h1>
+        <div class="topbar-actions">
+          <button class="btn ghost" id="refreshLog">Refresh</button>
+          <button class="btn ghost" id="openData">Open data folder</button>
+        </div>
+      </header>
+      <div class="scroll">
+        <div class="card">
+          <h3>Engine output</h3>
+          <pre class="log" id="serverLog"></pre>
+        </div>
+        <div class="card">
+          <h3>About</h3>
+          <pre class="log" id="aboutInfo"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal hidden" id="approveModal">
+    <div class="modal-card">
+      <h3>Allow this action?</h3>
+      <div class="modal-tool" id="approveTool"></div>
+      <pre class="log" id="approveArgs"></pre>
+      <div class="row end">
+        <button class="btn ghost" id="denyBtn">Deny</button>
+        <button class="btn primary" id="allowBtn">Allow</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
