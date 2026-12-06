@@ -236,7 +236,7 @@ async function autoStartEngines() {
 // ---------- Team mode: several agents on the main engine at once ----------
 const TEAM_KV = "--cache-type-k q8_0 --cache-type-v q8_0 -fa on";
 const MODE_LADDER = [
-  { label: "3 agents at once", slots: 3, ctx: 12288, extra: TEAM_KV, draft: false },
+  { label: "2 agents at once", slots: 2, ctx: 16384, extra: TEAM_KV, draft: false },
   { label: "2 agents at once", slots: 2, ctx: 12288, extra: TEAM_KV, draft: false },
   { label: "2 agents at once (smaller context)", slots: 2, ctx: 8192, extra: "", draft: false },
 ];

@@ -47,9 +47,15 @@
             <span class="pill" id="teamSummary"></span>
             <button class="btn ghost" id="startFresh" title="Clear every agent's activity, status and chat to start fresh">Start fresh</button>
             <button class="btn ghost" id="undoMission" title="Put the workspace back the way it was before the last mission">Undo last mission</button>
+            <button class="btn ghost" id="nightShift" title="An agent studies and practices a skill non-stop until you stop it">🌙 Night shift</button>
             <button class="btn primary" id="newMission">New mission</button>
           </div>
         </header>
+        <div class="night-banner hidden" id="nightBanner" role="status">
+          <span class="night-moon">🌙 Night shift</span>
+          <div class="bar-text" id="nsBannerText"></div>
+          <button class="btn primary" id="nsStop">Stop &amp; see report</button>
+        </div>
         <div id="leadDen"></div>
         <div class="dens" id="dens"></div>
         <div class="approval-bar hidden" id="approvalBar" role="alert">
@@ -298,6 +304,9 @@
           </label>
           <label class="toggle"><input type="checkbox" id="webGuard" checked /> After an agent reads web pages or untrusted tools, always ask before it writes, deletes or runs commands (protects against instructions hidden in web pages)</label>
           <label class="toggle"><input type="checkbox" id="streaming" checked /> Show replies as they're written (live typing)</label>
+          <label>Agents working at once
+            <select id="agentsAtOnce"><option value="1">1 (one after another)</option><option value="2">2 (recommended)</option><option value="3">3</option></select></label>
+          <p class="hint">When the Lead hands out several tasks, this many run together and the rest wait their turn. More than one needs Team mode on the Models tab.</p>
           <label class="toggle"><input type="checkbox" id="appControlAny" /> Let agents control any open window (not just apps they launched themselves)</label>
         </div>
       </div>
@@ -335,6 +344,35 @@
         <button class="btn ghost" id="denyBtn">Deny</button>
         <button class="btn primary" id="allowBtn">Allow</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="nightModal" role="dialog" aria-modal="true" aria-labelledby="nsTitle">
+    <div class="modal-card">
+      <h3 id="nsTitle">🌙 Night shift</h3>
+      <p class="hint">One agent studies and practices a skill over and over until you stop it. Each round it researches something new, saves notes the whole team can use, then does a practice exercise for real.</p>
+      <div class="ns-form">
+        <label>Agent <select id="nsAgent"></select></label>
+        <label>Skill to master <input id="nsSkill" placeholder="e.g. Blender modeling and rendering, or C# WPF apps" /></label>
+        <label><span>What does "mastered" look like? <span class="muted">(optional)</span></span>
+          <textarea id="nsGoal" rows="2" placeholder="e.g. Can model, texture, light and render a realistic product shot from a description"></textarea></label>
+        <label class="toggle"><input type="checkbox" id="nsAutoOk" checked /> Let it write, run and render files in its practice folder without asking (practice rounds have no web access)</label>
+        <label class="toggle"><input type="checkbox" id="nsAwake" checked /> Keep the PC awake while it runs (the screen can still turn off)</label>
+        <p class="hint">Anything else that needs your OK is skipped and listed in the morning report, so it never sits waiting.</p>
+      </div>
+      <div class="row end">
+        <button class="btn ghost" id="nsCancel">Cancel</button>
+        <button class="btn primary" id="nsStart">Start night shift</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="nightReportModal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>Good morning ☀️</h3>
+      <pre class="log" id="nsReport" style="max-height: 60vh; white-space: pre-wrap"></pre>
+      <p class="hint">This report is also saved in the Knowledge tab, so every agent can read it.</p>
+      <div class="row end"><button class="btn primary" id="nsReportClose">Close</button></div>
     </div>
   </div>
 
@@ -388,6 +426,7 @@
   <script src="missions.js"></script>
   <script src="setup.js"></script>
   <script src="knowledge.js"></script>
+  <script src="nightshift.js"></script>
   <script src="boot.js"></script>
 </body>
 </html>

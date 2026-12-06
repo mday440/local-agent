@@ -185,6 +185,7 @@ pub fn run() {
             extras::free_space,
             extras::clear_tool_log,
             extras::missions_clear,
+            extras::keep_awake,
             tools::project_map,
             tools::read_image,
             tools::blender_find,

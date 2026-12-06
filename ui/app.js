@@ -305,7 +305,7 @@ const TOOL_SCHEMAS = {
     parameters: { type: "object", properties: { path: { type: "string", description: "Folder (default: workspace)" } } },
   },
   recall: {
-    description: "Search your memory (lessons and past tasks) for anything related to the query.",
+    description: "Search the team's memory (your lessons and past tasks, team memory, and every other agent's lessons) for anything related to the query.",
     parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
   },
   delegate: {
@@ -624,10 +624,12 @@ function loadSettingsView() {
   $("webGuard").checked = settings.webGuard;
   $("streaming").checked = settings.streaming;
   $("appControlAny").checked = !!settings.appControlAny;
+  $("agentsAtOnce").value = String(settings.agentsAtOnce || 2);
 }
 $("autoCheckpoint").addEventListener("change", (e) => { settings.autoCheckpoint = e.target.checked; saveSettings(); });
 $("webGuard").addEventListener("change", (e) => { settings.webGuard = e.target.checked; saveSettings(); });
 $("streaming").addEventListener("change", (e) => { settings.streaming = e.target.checked; saveSettings(); });
+$("agentsAtOnce").addEventListener("change", (e) => { settings.agentsAtOnce = Number(e.target.value) || 2; saveSettings(); });
 $("appControlAny").addEventListener("change", (e) => { settings.appControlAny = e.target.checked; saveSettings(); });
 $("pickWorkspace").addEventListener("click", async () => {
   const p = await invoke("pick_folder");
@@ -926,8 +928,13 @@ function cosine(a, b) {
 }
 async function recall(id, query) {
   const words = String(query).toLowerCase().split(/\W+/).filter((w) => w.length > 2);
-  const lessons = (await loadLessons(id)).split("\n").filter((l) => l.startsWith("- "))
-    .concat((await loadLessons("team")).split("\n").filter((l) => l.startsWith("- ")).map((l) => "(team) " + l));
+  // Search every agent's lessons, not just this one's: the team shares what it learns.
+  const pick = (t) => t.split("\n").filter((l) => l.startsWith("- ")).slice(-150);
+  const lessons = pick(await loadLessons(id)).concat(pick(await loadLessons("team")).map((l) => "(team) " + l));
+  for (const other of AGENT_ORDER) {
+    if (other === id) continue;
+    lessons.push(...pick(await loadLessons(other)).map((l) => `(${AGENT_DEFS[other].name}) ` + l));
+  }
   let runs = [];
   try {
     runs = (await invoke("agent_read", { agent: id, name: "runs.jsonl" }))
@@ -1364,6 +1371,17 @@ function placeTyping(root) {
 // ---------- agent loop ----------
 const running = new Set();
 const stopFlags = {};
+// Night shift (nightshift.js) sets this while it runs: { phase: "study" | "practice", folder, autoOk, onSkip }.
+let nightRun = null;
+const WEB_TOOLS = new Set(["web_search", "fetch_url", "browse_page", "screenshot_page", "http_request", "download_file"]);
+function nightAutoOk(name, args, folder) {
+  if (["run_shell", "blender_run"].includes(name)) return true; // they start inside the practice folder
+  if (!["write_file", "edit_file", "delete_path"].includes(name)) return false;
+  const p = String(args.path || "").replace(/\//g, "\\");
+  if (!p || p.includes("..")) return false;
+  if (/^[a-z]:|^\\/i.test(p)) return p.toLowerCase().startsWith(String(folder).toLowerCase().replace(/\\+$/, "") + "\\");
+  return true; // relative paths land in the practice folder
+}
 const lastRecord = {};
 const lastRun = {}; // top-level run info for training data: { startIdx, system }
 let lastTps = 0;
@@ -1436,7 +1454,7 @@ async function runAgent(agentId, history, view, depth, task) {
       setTyping(root, `${cfg.name} is thinking…`);
       const messages = fitContext([{ role: "system", content: systemPrompt(cfg, lessons, extra) }, ...history], cfg.ctx, 2500);
       const body = { messages, temperature: cfg.temperature };
-      if (settings.toolsOn) body.tools = toolsFor(cfg).filter((t) => depth === 0 || t.function.name !== "delegate");
+      if (settings.toolsOn) body.tools = toolsFor(cfg).filter((t) => (depth === 0 || t.function.name !== "delegate") && !(nightRun?.phase === "practice" && WEB_TOOLS.has(t.function.name)));
       if (depth === 0 && step === 1 && lastRun[agentId]) lastRun[agentId].system = messages[0].content;
       const resp = await chatLive(cfg, body, view, agentId);
       missionTokens(root, agentId, resp);
@@ -1474,7 +1492,7 @@ async function runAgent(agentId, history, view, depth, task) {
 
       // Several independent handoffs in one reply run at the same time.
       const pre = {};
-      const MAX_HANDOFFS = 3;
+      const MAX_HANDOFFS = AGENT_ORDER.length - 1; // the Lead may give every teammate a task at once
       const allDelegates = msg.tool_calls.filter((tc) => tc.function?.name === "delegate");
       for (const tc of allDelegates.slice(MAX_HANDOFFS)) {
         pre[tc.id] = `NOT RUN: at most ${MAX_HANDOFFS} handoffs per step. Finish these first; hand out more only if the user's request still needs it.`;
@@ -1504,7 +1522,7 @@ async function runAgent(agentId, history, view, depth, task) {
           const ports = new Set(jobs.length ? [...claimed].map((t) => agentCfg(t).port || `remote-${t}`) : []);
           let capacity = 0;
           for (const p of ports) capacity += typeof p === "number" ? Math.max(1, settings.engines[engineOfPort(p)]?.slots || 1) : 2;
-          const limit = Math.max(1, Math.min(capacity, jobs.length));
+          const limit = Math.max(1, Math.min(capacity, settings.agentsAtOnce || 2, jobs.length));
           setStatus(agentId, { state: "delegating", detail: limit > 1 ? `${jobs.length} agents working, ${limit} at a time` : `${jobs.length} agents working one after another` });
           const queue = [...jobs];
           await Promise.all(Array.from({ length: limit }, async () => { while (queue.length) await queue.shift()(); }));
@@ -1592,6 +1610,11 @@ async function runAgent(agentId, history, view, depth, task) {
           const guarded = settings.webGuard && tainted && risky && !needsOk;
           if (guarded) needsOk = true;
           let ok = !stopped();
+          let nightSkip = false;
+          if (ok && needsOk && nightRun) {
+            if (nightRun.phase === "practice" && nightRun.autoOk && nightAutoOk(name, args, nightRun.folder)) needsOk = false;
+            else { ok = false; nightSkip = true; nightRun.onSkip?.(cfg.name, name, args); }
+          }
           if (ok && needsOk) {
             setStatus(agentId, { state: "approval", detail: `Wants to ${name.replace(/_/g, " ")}: ${shortArgs(name, args).slice(0, 80)}` });
             setTyping(root, `${cfg.name} is waiting for your approval…`);
@@ -1599,7 +1622,9 @@ async function runAgent(agentId, history, view, depth, task) {
           }
           if (!ok) {
             denied = true;
-            result = "DENIED: the user did not allow this action. Don't retry it; find another way or explain what you need.";
+            result = nightSkip
+              ? "SKIPPED: this is the night shift and the user is asleep, so actions that need their OK are skipped. Don't retry it; do something else, and mention it in your summary so they see it in the morning."
+              : "DENIED: the user did not allow this action. Don't retry it; find another way or explain what you need.";
             invoke("tool_denied", { name, args });
             logEvent(agentId, "warn", `${name} denied`);
           } else {

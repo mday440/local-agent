@@ -200,3 +200,24 @@ $("kbBuild").addEventListener("click", () => {
   startRun("lead", `Build a knowledge library on: ${subject}. Plan the key subtopics, have Research collect authoritative reference material (official documentation, guides, API references, worked examples) and save each source with add_knowledge under a short topic name, then check the result with list_knowledge and tell me what's in it.`);
 });
 document.querySelector('.nav[data-view="knowledge"]').addEventListener("click", renderKnowledgeView);
+
+// ---------- Shiba10G's own developer handoff ----------
+// Loaded into the shared library (topic "shiba10g") so the Lead can upgrade the app itself.
+async function seedHandoff(version) {
+  if (settings.handoffVersion === version) return;
+  try {
+    const text = await (await fetch("handoff.md")).text();
+    if (text.length < 200) return;
+    const old = await invoke("kb_read", { topic: "shiba10g" }).catch(() => []);
+    for (const d of old) if (/developer-handoff/i.test(d.name)) await invoke("kb_delete", { topic: "shiba10g", name: d.name }).catch(() => {});
+    await invoke("kb_add", { topic: "shiba10g", title: `Shiba10G developer handoff v${version}`, content: text, source: "https://github.com/mday440/local-agent" });
+    if (!settings.handoffVersion) {
+      await addLessons("team", ["Shiba10G's own source code is github.com/mday440/local-agent. To upgrade Shiba10G itself, the Lead follows the developer handoff in the knowledge library (topic \"shiba10g\")."], "setup").catch(() => {});
+    }
+    settings.handoffVersion = version;
+    saveSettings();
+    await refreshKbTopics().catch(() => {});
+  } catch (e) {
+    console.warn("couldn't load the handoff", e);
+  }
+}

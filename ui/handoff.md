@@ -1,0 +1,125 @@
+# Shiba10G developer handoff
+
+This is the handoff for Shiba10G's own source code, written so the agent team (led by the Lead) can maintain and upgrade the app themselves. Read it fully before changing anything.
+
+## 1. What Shiba10G is
+
+- A Windows desktop app: a team of AI agents that run on the user's own PC using a local LLM on an Intel Arc B570 (10 GB) GPU.
+- Owner: Michael (GitHub `mday440`). Repo: https://github.com/mday440/local-agent (branch `main`).
+- Stack: Tauri v2 (Rust backend) + a plain HTML/CSS/JavaScript UI (no framework, no bundler).
+- Engines: bundled llama.cpp `llama-server` (Vulkan) and whisper.cpp `whisper-server`, run as child processes on 127.0.0.1.
+- Installer: Windows NSIS (per-user), built by GitHub Actions. The app downloads the models itself on first launch. They're too big for the installer.
+- The user keeps Windows Smart App Control ON. Unsigned builds get blocked until signing is set up (see SIGNING.md). Never suggest turning Smart App Control off.
+
+## 2. Where things live (repo layout)
+
+| Path | What it is |
+|---|---|
+| `ui/index.html` | All screens: Kennel, Chat, Missions, Agents, Knowledge, Tools, Models, Settings, Logs. Dialogs (approval, night shift, setup) are at the bottom. Scripts load in a fixed order at the end. |
+| `ui/style.css` | All styling (dark theme, orange accent). |
+| `ui/agents.js` | **The agent team**: `AGENT_DEFS` (name, blurb, color, prompt, tools, maxSteps, temperature) and `AGENT_ORDER`. `ENV_NOTE` holds rules every agent gets. |
+| `ui/app.js` | The core. Settings, engines, `TOOL_SCHEMAS` (every tool the model can call), risk rules (`RISKY`, `isRisky`, `UNTRUSTED`), the **agent loop `runAgent()`**, self-checks, approvals, memory (lessons, `recall`), Kennel rendering, chat. |
+| `ui/avatars.js` | Shiba SVG art and each agent's gear (`SHIBA_GEAR`). |
+| `ui/setup.js` | First-launch setup (model packs), Team/Solo mode (`MODE_LADDER`). |
+| `ui/knowledge.js` | Knowledge library tools (`search_knowledge`, `list_knowledge`, `add_knowledge`) and the Knowledge tab. Also loads this handoff into the library. |
+| `ui/nightshift.js` | Night shift: endless study + practice rounds until the user stops it. |
+| `ui/missions.js` | Mission history, schedules, training data. |
+| `ui/extras.js` | Alerts (phone/desktop), voice, auto-update, Blender settings. |
+| `ui/mcp.js` | MCP tool servers (presets, start/stop). |
+| `ui/boot.js` | Startup order. |
+| `src-tauri/src/lib.rs` | Tauri setup, the command list (`invoke_handler`), per-agent data files. |
+| `src-tauri/src/tools.rs` | Tool implementations: files, shell (PowerShell), web search/fetch, headless Edge browsing, git, Blender, http_request, download_file. Entry point: `run_tool`. |
+| `src-tauri/src/appcontrol.rs` | The `app` tool (Windows UI Automation) Akita uses to drive apps. Windows-only. |
+| `src-tauri/src/server.rs` | Starts and stops llama-server and whisper-server. Chat, streaming and embeddings. |
+| `src-tauri/src/guardian.rs` | Guardian's fixed PowerShell scans, baselines and AI-setup audit. |
+| `src-tauri/src/checkpoints.rs` | Undo points for the workspace. |
+| `src-tauri/src/knowledge.rs` | Knowledge library storage (AppData). |
+| `src-tauri/src/mcp.rs` | MCP stdio client. |
+| `src-tauri/src/models.rs` | Model downloads. |
+| `src-tauri/src/extras.rs` | Notifications, voice, missions, autostart, updater, keep-awake, misc. |
+| `src-tauri/tauri.conf.json` | App name, id, **version**, bundled resources, installer settings. |
+| `src-tauri/Cargo.toml` | Rust dependencies and **version**. |
+| `package.json` | Tauri CLI and **version**. |
+| `.github/workflows/build.yml` | CI: downloads llama.cpp, builds whisper-server, optional signing, builds the installer, uploads it. Tags `v*` also publish a release. |
+| `README.md`, `SIGNING.md` | User-facing docs. |
+| `app-icon-source.py` | Regenerates the app icon and avatar art. |
+
+User data (not in the repo) lives in the app's AppData folder: `agents/<id>/` (lessons.md, runs.jsonl, notes.md), `agents/team/` (team memory), `knowledge/<topic>/`, `checkpoints/`, `guardian/`, `models/`, `tool-log.txt`.
+
+## 3. How the pieces connect
+
+- The UI calls Rust with `window.__TAURI__.core.invoke("command_name", { args })`. Each command is a `#[tauri::command]` function and must be listed in `invoke_handler` in `lib.rs`.
+- **Engine ports:** main 8089, second 8091, embed (memory) 8090, voice 8092.
+- **Agent loop** (`runAgent` in app.js):
+  1. Builds the system prompt: the agent's prompt, ENV_NOTE, its lessons, team memory, the project map and knowledge topics.
+  2. Calls the model, then runs its tool calls. Risky ones need approval, depending on the approval setting and the web guard.
+  3. Feeds the results back, and loops until the agent answers without tools or hits `maxSteps`.
+  4. Self-checks along the way:
+     - a failure nudge;
+     - research after 2 failures;
+     - a block on the third identical call;
+     - stuck detection with one research round;
+     - Code and Build must verify before they finish.
+  5. Afterwards, a reflection step saves lessons.
+- **Delegation:** the Lead's `delegate` tool runs another agent. Several delegate calls in one reply run in parallel, up to `settings.agentsAtOnce` (default 2) and the engine's slots. The rest queue.
+- **Adding a tool:**
+  1. Implement it in `tools.rs` `exec` (or its own module, dispatched from `run_tool`).
+  2. Add its schema to `TOOL_SCHEMAS` in app.js.
+  3. If it changes things, add it to `RISKY`. If it returns outside content, add it to `UNTRUSTED`.
+  4. Add a `shortArgs` format.
+  5. Add it to the right agents' `tools` arrays in agents.js.
+- **Adding an agent:**
+  1. Add an entry to `AGENT_DEFS` and `AGENT_ORDER`.
+  2. Add it to the `delegate` enum in app.js and to the Lead's team list and flow in agents.js.
+  3. Add its gear in avatars.js.
+
+## 4. Rules for changing Shiba10G
+
+1. **Work on a copy of the source.** Clone or update it in the workspace folder `Shiba10G-source`. Never edit the installed app's files.
+2. **Keep the safety features**, unless the user explicitly asks to change one:
+   - approval prompts for risky actions;
+   - untrusted-content wrapping and the web guard;
+   - undo points;
+   - Guardian being detection-only;
+   - night shift skipping actions that need approval.
+   The user has said the app should have no restrictions on what he asks it to do. These features are there so he stays in control, not to limit him.
+3. Never commit secrets (API keys, tokens, passwords, signing certificates).
+4. Keep changes small and focused. One feature or fix per version. Don't rewrite files wholesale.
+5. Keep tool names and saved-data formats stable, because users' lessons and settings depend on them. If a format must change, migrate the old data.
+6. Windows only. Shell commands are PowerShell.
+7. Bump the version in **all three** places: `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. Use semantic versioning: patch for fixes, minor for features.
+8. Update `README.md` for anything the user will notice.
+
+## 5. The upgrade workflow (Lead runs this)
+
+The Lead plans and checks. **Build** handles the source copy, git, version bumps and watching CI, because it has `git`, `run_shell` and `http_request`. **Code** makes the changes.
+
+1. **Get the source** (Build).
+   - If `Shiba10G-source` doesn't exist, run: `git clone https://github.com/mday440/local-agent.git Shiba10G-source`.
+   - If it does, run `git -C Shiba10G-source pull`.
+2. **Understand it.** Read this handoff (`search_knowledge`, topic `shiba10g`) and the files involved. Use `project_map` and `search_files`.
+3. **Plan.** Write the plan in a few lines: which files, what changes, how to verify.
+4. **Delegate.** Code makes the change. Security reviews anything that touches tools, approvals, the shell, the network or file access. Docs updates the README.
+5. **Verify locally** (Build), as far as the PC allows:
+   - `node --check ui\<file>.js` for each changed JS file, if Node is installed.
+   - `cargo check` in `src-tauri`, if Rust is installed.
+   - Otherwise CI is the compiler: read the code changes very carefully.
+6. **Bump the version** (Build, rule 7). Commit with a clear message, e.g. `git -C Shiba10G-source commit -am "v0.12.1: ..."`.
+7. **Push** (Build) with `git -C Shiba10G-source push`. This needs the user's OK, and the PC must be signed in to GitHub. Git for Windows asks the first time.
+8. **Watch the build** (Build). The Lead can also check it with `fetch_url`. The Windows build takes about 10–15 minutes.
+   - Poll `http_request` GET `https://api.github.com/repos/mday440/local-agent/actions/runs?per_page=1` until `status` is `completed`.
+   - If it failed, GET `https://api.github.com/repos/mday440/local-agent/actions/runs/<run id>/jobs` to see which step failed. Fix it, then push again.
+9. **Report to the user**, always with the direct installer link:
+   - GET `.../actions/runs/<run id>/artifacts` → `https://github.com/mday440/local-agent/actions/runs/<run id>/artifacts/<artifact id>`.
+   - Also give the build page `https://github.com/mday440/local-agent/actions/runs/<run id>`.
+   - The user downloads it (signed in to GitHub), unzips it and runs the setup .exe. Auto-update only works once signing is set up.
+10. **Learn.** Save a team lesson about anything that went wrong, and update this handoff (`add_knowledge`, topic `shiba10g`) if the architecture changed.
+
+## 6. Known limits and gotchas
+
+- The GPU has 10 GB. Team mode runs 2 agents at once (2 slots of the main model). Bigger models or more slots run out of GPU memory.
+- Each tool's description costs prompt tokens. Only give agents the tools their job needs.
+- `appcontrol.rs` and other `#[cfg(windows)]` code only compile on Windows, so CI is where they're checked.
+- The installer is around 25 MB. Models are downloaded at first launch.
+- CI downloads the newest llama.cpp release that has a `win-vulkan-x64` zip, searching the last 30 releases.
+- The GitHub artifact download needs the user to be signed in to GitHub. Artifacts expire after 90 days.

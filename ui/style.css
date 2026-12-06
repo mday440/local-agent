@@ -310,3 +310,12 @@ button.mrow:hover { background: var(--panel-2); }
 .kb-topic:last-child { border-bottom: 0; }
 .kb-topic summary { cursor: pointer; }
 .kb-docs { margin: 8px 0 0 14px; }
+
+/* night shift */
+.night-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(129, 140, 248, 0.45); background: rgba(99, 102, 241, 0.12); }
+.night-moon { background: rgba(129, 140, 248, 0.2); color: #c7d2fe; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.ns-form { display: grid; gap: 10px; margin: 12px 0; }
+.ns-form label:not(.toggle) { display: grid; gap: 4px; }
+.ns-form input:not([type=checkbox]), .ns-form select, .ns-form textarea { width: 100%; }
+.ns-form .toggle { display: flex; gap: 8px; align-items: flex-start; }
+.ns-form .toggle input { margin-top: 3px; flex: none; }

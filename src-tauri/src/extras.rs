@@ -266,3 +266,39 @@ pub fn missions_clear(app: AppHandle) -> Result<usize, String> {
     }
     Ok(n)
 }
+
+// ---------- keep the PC awake (night shift) ----------
+static AWAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetThreadExecutionState(es_flags: u32) -> u32;
+}
+
+/// While on, Windows won't go to sleep (the screen can still turn off).
+#[tauri::command]
+pub fn keep_awake(on: bool) {
+    use std::sync::atomic::Ordering;
+    if !on {
+        AWAKE.store(false, Ordering::SeqCst);
+        return;
+    }
+    if AWAKE.swap(true, Ordering::SeqCst) {
+        return; // already holding it
+    }
+    std::thread::spawn(|| {
+        #[cfg(windows)]
+        unsafe {
+            // ES_CONTINUOUS | ES_SYSTEM_REQUIRED: held for as long as this thread asks.
+            SetThreadExecutionState(0x8000_0000 | 0x0000_0001);
+        }
+        while AWAKE.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        #[cfg(windows)]
+        unsafe {
+            SetThreadExecutionState(0x8000_0000);
+        }
+    });
+}
