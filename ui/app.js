@@ -1888,7 +1888,7 @@ async function chatLive(cfg, body, view, agentId) {
     try {
       return await chatOnce(cfg, b, view, agentId);
     } catch (e) {
-      if (badToolJson(e) && attempt < 4) {
+      if (badToolJson(e) && attempt < 2) {
         if (agentId) {
           setStatus(agentId, { detail: "The model wrote a malformed tool call; asking it again…" });
           logEvent(agentId, "warn", `Malformed tool-call JSON; retrying (try ${attempt + 2})`);
@@ -1896,9 +1896,56 @@ async function chatLive(cfg, body, view, agentId) {
         await new Promise((r) => setTimeout(r, 300));
         continue;
       }
+      // Retries didn't help: the engine can't parse this model's tool-call format. Fall back to a
+      // text format we parse ourselves, so the run keeps going instead of dying on a 500.
+      if (badToolJson(e) && body.tools?.length) {
+        if (agentId) logEvent(agentId, "warn", "Tool parsing kept failing; using the text-based fallback");
+        return await salvageToolCall(cfg, body, view, agentId);
+      }
       throw e;
     }
   }
+}
+
+// Last-resort tool call: ask with tools OFF (so the engine never parses tool JSON and can't 500),
+// in a one-line text format, then build the tool call ourselves from valid JSON we parse.
+function parseToolLine(content) {
+  const m = String(content || "").match(/TOOL\s+([a-zA-Z_]+)\s+(\{[\s\S]*\})/);
+  if (!m) return null;
+  let depth = 0, end = -1;
+  for (let i = m.index + m[0].indexOf("{"); i < content.length; i++) {
+    if (content[i] === "{") depth++;
+    else if (content[i] === "}") { depth--; if (depth === 0) { end = i; break; } }
+  }
+  const jsonStr = end >= 0 ? content.slice(m.index + m[0].indexOf("{"), end + 1) : m[2];
+  try {
+    const args = JSON.parse(jsonStr);
+    return { name: m[1], args, matched: content.slice(m.index, end >= 0 ? end + 1 : undefined) };
+  } catch {
+    return null;
+  }
+}
+async function salvageToolCall(cfg, body, view, agentId) {
+  const names = (body.tools || []).map((t) => t.function?.name).filter(Boolean).join(", ");
+  const nudge = {
+    role: "user",
+    content:
+      "SYSTEM NOTE: the tool system hit a parsing error, so structured tool calls are off for this one reply. " +
+      "If you need to use a tool, reply with ONE line and nothing else, in exactly this form:\n" +
+      'TOOL <name> <arguments as compact JSON>\n' +
+      `Available tools: ${names}. Example: TOOL delegate {"agent":"code","task":"do X"}\n` +
+      "If you do NOT need a tool, just answer normally.",
+  };
+  const b2 = { ...body, temperature: 0.3, messages: [...body.messages, nudge] };
+  delete b2.tools;
+  const resp = await chatOnce(cfg, b2, view, agentId);
+  const msg = resp.choices?.[0]?.message;
+  const parsed = msg && parseToolLine(msg.content);
+  if (parsed) {
+    msg.content = String(msg.content).replace(parsed.matched, "").trim();
+    msg.tool_calls = [{ id: `salvage_${Date.now()}`, type: "function", function: { name: parsed.name, arguments: JSON.stringify(parsed.args) } }];
+  }
+  return resp;
 }
 
 // ---------- engine queue and self-healing ----------

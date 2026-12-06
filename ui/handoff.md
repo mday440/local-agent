@@ -123,3 +123,29 @@ The Lead plans and checks. **Build** handles the source copy, git, version bumps
 - The installer is around 25 MB. Models are downloaded at first launch.
 - CI downloads the newest llama.cpp release that has a `win-vulkan-x64` zip, searching the last 30 releases.
 - The GitHub artifact download needs the user to be signed in to GitHub. Artifacts expire after 90 days.
+
+## 7. Build toolchain (everything used to create this app)
+
+To build Shiba10G from source you need, and the team should assume the user may need to install:
+- **Rust** (stable, MSVC toolchain) + Cargo — the backend. Install via rustup (`winget install Rustlang.Rustup`), target `x86_64-pc-windows-msvc`.
+- **Node.js** + npm — the Tauri CLI (`@tauri-apps/cli`). `winget install OpenJS.NodeJS.LTS`.
+- **Tauri v2 CLI** — `npx tauri build`. Pulled in by `npm install`.
+- **Visual Studio C++ Build Tools** (MSVC, Windows SDK) — required to compile the Rust backend and the Tauri shell on Windows.
+- **WebView2 runtime** — the app's UI host (preinstalled on Windows 11).
+- **Bundled at runtime, not build:** llama.cpp `llama-server` (Vulkan) and whisper.cpp `whisper-server`, fetched by CI into `src-tauri/resources/`.
+- **CI** builds the real Windows installer (GitHub Actions, `.github/workflows/build.yml`); local Windows is only needed if building by hand.
+
+Tools the AGENTS use while running a project (install on demand, per project):
+- **.NET SDK** (`winget install --id Microsoft.DotNet.SDK.10 -e`) for C# apps — gives `dotnet build` (there is no bare `msbuild` without Visual Studio Build Tools).
+- **Python** for Python backends/scripts.
+- **Blender** for the Studio agent's 3D work (found automatically if installed).
+- **Git** for version control actions.
+
+## 8. Troubleshooting & how known issues were fixed (read when the team gets stuck)
+
+- **"Engine error 500 … Failed to parse tool call arguments as JSON".** The engine (`--jinja`) parses the model's tool calls itself and 500s if the JSON is even slightly malformed. Weaker/abliterated models trigger this more. FIXED in the chat path (`chatLive` in app.js): the call is retried with rising temperature, and if it still fails the app falls back to a **tools-off text format** — it asks the model for one line `TOOL <name> <compact-JSON>`, parses that itself (`parseToolLine`/`salvageToolCall`), and builds the tool call client-side so the run never dies on this error. Mid-stream engine errors are now surfaced (server.rs) instead of being swallowed. If you still see tool trouble, the standard **Qwen3-8B** model is a more reliable tool-caller than abliterated variants.
+- **C# build fails with `msbuild` "not recognized" / exit code 1.** The .NET SDK provides `dotnet build`, not a bare `msbuild`. Use `dotnet build <proj>.csproj -c Release`. Only Visual Studio Build Tools provide `msbuild`. Tell the user to install the .NET SDK and restart the app so the new PATH is picked up.
+- **"Blocked: … outside the workspace and the allowed folders" / can't use the USB drive (D:\).** With "Restrict to workspace" on, agents can only touch the workspace plus folders added under Settings → Other folders. Set the workspace to the drive, or add the drive there. Drive roots are handled correctly (a bare `D:` is normalized to `D:\`); the Blocked message lists the currently-allowed folders.
+- **A command failed but the feed only showed "exit code: 1".** Failed-command errors now show the real stderr/error line in the activity feed (`errorLine` in app.js). Read it to find the cause before retrying.
+- **Lead wrote a plan but didn't assign work, or used only one agent.** Self-checks nudge it to call the `delegate` tool and to involve the whole relevant team. If it persists, it is usually the model's tool-calling; prefer standard Qwen3-8B.
+- **A run was stopped or errored.** Each agent card has a "Try again" button that reruns its last task. The engine self-heals (restarts) if it stops answering.
