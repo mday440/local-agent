@@ -1,4 +1,5 @@
 mod checkpoints;
+mod extras;
 mod mcp;
 mod models;
 mod server;
@@ -54,6 +55,7 @@ fn open_folder(path: String) -> Result<(), String> {
 #[tauri::command]
 fn app_info(app: AppHandle) -> serde_json::Value {
     let llama = server::find_server(&app);
+    let whisper = extras::find_whisper(&app).is_some();
     let version = llama
         .as_ref()
         .and_then(|p| p.parent().map(|d| d.join("VERSION.txt")))
@@ -64,6 +66,7 @@ fn app_info(app: AppHandle) -> serde_json::Value {
         "modelsDir": models::models_dir(&app).to_string_lossy(),
         "toolLog": tools::log_path(&app).to_string_lossy(),
         "llamaFound": llama.is_some(),
+        "whisperFound": whisper,
         "llamaVersion": version.trim(),
         "appVersion": app.package_info().version.to_string(),
     })
@@ -119,6 +122,16 @@ fn agent_append(app: AppHandle, agent: String, name: String, content: String) ->
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .setup(|app| {
+            // Updates only when the build was given an updater key (see SIGNING.md).
+            if app.config().plugins.0.get("updater").is_some() {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                extras::UPDATER_ON.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(())
+        })
         .manage(server::ServerState::default())
         .manage(models::DownloadState::default())
         .manage(mcp::McpState::default())
@@ -138,6 +151,20 @@ pub fn run() {
             server::chat,
             server::chat_stream,
             server::embed,
+            server::voice_start,
+            extras::push_notify,
+            extras::desktop_notify,
+            extras::voice_model,
+            extras::transcribe,
+            extras::mission_save,
+            extras::mission_list,
+            extras::mission_read,
+            extras::training_append,
+            extras::training_stats,
+            extras::autostart_get,
+            extras::autostart_set,
+            extras::update_check,
+            extras::update_install,
             tools::project_map,
             tools::read_image,
             checkpoints::checkpoint_create,

@@ -17,4 +17,7 @@
   pollEngine();
   refreshCheckpoints();
   startEnabledMcp();
+  loadAlertsView();
+  loadVoiceView();
+  setTimeout(() => checkUpdates(true), 5000);
 })();

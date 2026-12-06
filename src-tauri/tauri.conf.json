@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Shiba10G",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "com.mday440.shiba10g",
   "build": {
     "frontendDist": "../ui"
@@ -30,7 +30,7 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": ["resources/llama/*"],
+    "resources": ["resources/llama/*", "resources/whisper/*"],
     "windows": {
       "nsis": {
         "installMode": "currentUser"

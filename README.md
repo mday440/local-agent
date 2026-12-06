@@ -28,6 +28,25 @@ Each agent's data lives in `%APPDATA%\com.mday440.shiba10g\agents\<agent>\`: `le
 - **Agent tools:** list folders, read/write/edit/delete files, search code, run PowerShell, web search, fetch pages.
 - **Your rules:** pick a workspace folder, choose whether file tools are fenced into it, and choose when it asks before acting (risky actions, everything, or never). Every tool call is logged.
 
+## Everything else it can do
+
+- **Undo button.** An undo point of the workspace is saved before every mission. *Undo last mission* in the Kennel (or Settings → Undo points) puts files back.
+- **Tools tab (MCP).** Plug in ready-made tool servers, e.g. browser control (Playwright). Untrusted servers ask before each use.
+- **Protection against hidden instructions.** Web pages, search results, images and outside tools are marked as untrusted. After an agent reads them, it must ask before writing, deleting or running anything.
+- **Live typing** in Chat and in the Kennel bubbles.
+- **Resume.** If the app closes mid-mission, the pups show *Resume*.
+- **Smarter memory.** Team memory shared by all agents; with the Memory engine running, `recall` searches by meaning.
+- **Project map** of the workspace, given to Code/Build/Security/QA/Docs automatically.
+- **Three engines.** Main, second (e.g. Qwen2.5 Coder for the Code agent, or a vision model) and memory. Draft model for speed, parallel slots, per-agent engine choice.
+- **Browser and vision.** `browse_page` (JavaScript runs), `screenshot_page`, and `look_at_image` with a vision model so agents can check the UIs they build.
+- **git tool.** Read-only commands run freely; anything that changes the repo asks.
+- **QA and Docs agents.**
+- **Alerts** to your iPhone (ntfy app) and Windows notifications when a mission finishes, fails or needs you.
+- **Voice.** Microphone buttons (speech-to-text runs locally with whisper.cpp) and optional spoken answers.
+- **Missions tab.** History with per-agent steps, tokens and timeline; scheduled missions; start with Windows.
+- **Training data.** Tasks rated *Good* are saved in chat fine-tuning format toward a future Shiba10G model.
+- **Auto-update** from GitHub Releases once the update keys are set (SIGNING.md).
+
 ## Getting the installer
 
 GitHub Actions builds it on every push to `main`:
@@ -35,7 +54,7 @@ GitHub Actions builds it on every push to `main`:
 
 Tag a version (`v0.1.0`) to also publish it as a Release.
 
-> The installer isn't code-signed yet, so Windows Smart App Control will block it. It runs once the build is signed (e.g. with Microsoft Artifact Signing) or Smart App Control is off.
+> Until signing is set up, Windows Smart App Control blocks the installer. Follow **SIGNING.md**; once the secrets are added, every build is signed automatically.
 
 ## First run
 

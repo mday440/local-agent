@@ -6,3 +6,8 @@ src-tauri/resources/llama/*
 llama.zip
 llama_tmp/
 src-tauri/ci.conf.json
+src-tauri/resources/whisper/*
+!src-tauri/resources/whisper/.gitkeep
+whisper-src/
+whisper-build/
+latest.json

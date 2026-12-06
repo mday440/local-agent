@@ -693,6 +693,7 @@ function askApproval(agentName, name, args, guarded) {
     name === "edit_file" ? `${args.path}\n\n--- replace ---\n${String(args.old_text ?? "").slice(0, 1500)}\n\n--- with ---\n${String(args.new_text ?? "").slice(0, 1500)}` :
     JSON.stringify(args, null, 2);
   const why = guarded ? " (asked because it read web content this task)" : "";
+  notifyUser("approval", `${agentName} needs your OK`, `${name.replace(/_/g, " ")}: ${String(body).split("\n")[0].slice(0, 200)}`);
   return askConfirm("Allow this action?", `${agentName} wants to ${name.replace(/_/g, " ")}${why}`, body);
 }
 
@@ -956,6 +957,7 @@ function buildTeamCards() {
         <input type="text" placeholder="${id === "lead" ? "Describe a mission for the team…" : "Give " + escapeHtml(d.name) + " a task…"}" data-f="input" aria-label="Task for ${escapeHtml(d.name)}" />
         <button class="btn small primary" data-f="go">Go</button>
         <button class="btn small primary hidden" data-f="resume">Resume</button>
+        ${id === "lead" ? '<button class="btn small ghost mic" data-f="mic" title="Speak a mission" aria-label="Speak a mission"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>' : ""}
         <button class="btn small ghost" data-f="stop">Stop</button>
         <button class="btn small ghost" data-f="open">Chat</button>
       </div>
@@ -996,6 +998,7 @@ function buildTeamCards() {
     f("input").addEventListener("keydown", (e) => e.key === "Enter" && go());
     f("stop").onclick = () => stopRun(id);
     f("resume").onclick = () => resumeRun(id);
+    if (f("mic")) f("mic").onclick = (e) => toggleRecording(e.currentTarget, (t) => { f("input").value = (f("input").value + " " + t).trim(); f("input").focus(); });
     f("open").onclick = () => {
       settings.currentAgent = id;
       saveSettings();
@@ -1151,7 +1154,8 @@ function showFeedback(view, id) {
     d.querySelector(".fb-done").textContent = msg;
   };
   d.querySelector('[data-v="good"]').onclick = async () => {
-    done("Thanks, noted.");
+    done("Thanks, noted. Saved as a training example.");
+    saveTraining(id, "good");
     try { await invoke("agent_append", { agent: id, name: "runs.jsonl", content: JSON.stringify({ at: new Date().toISOString(), feedback: "good", task: rec?.task }) + "\n" }); } catch {}
   };
   d.querySelector('[data-v="bad"]').onclick = () => {
@@ -1162,6 +1166,7 @@ function showFeedback(view, id) {
     const text = d.querySelector(".fb-more input").value.trim();
     if (!text || !rec) return;
     done(`${AGENT_DEFS[id].name} is learning from that…`);
+    saveTraining(id, "bad", text);
     await reflect(id, rec, text);
     done(`${AGENT_DEFS[id].name} saved it to its lessons.`);
   };
@@ -1193,11 +1198,13 @@ function placeTyping(root) {
 const running = new Set();
 const stopFlags = {};
 const lastRecord = {};
+const lastRun = {}; // top-level run info for training data: { startIdx, system }
 let lastTps = 0;
 const histories = store.get("histories", {});
 const historyOf = (id) => (histories[id] ||= []);
 const saveHistories = () => {
-  for (const k of Object.keys(histories)) histories[k] = histories[k].slice(-300);
+  // Trim in place: running agents hold references to these arrays.
+  for (const k of Object.keys(histories)) if (histories[k].length > 300) histories[k].splice(0, histories[k].length - 300);
   store.set("histories", histories);
 };
 
@@ -1255,7 +1262,9 @@ async function runAgent(agentId, history, view, depth, task) {
       const messages = fitContext([{ role: "system", content: systemPrompt(cfg, lessons, extra) }, ...history], cfg.ctx, 2500);
       const body = { messages, temperature: cfg.temperature };
       if (settings.toolsOn) body.tools = toolsFor(cfg).filter((t) => depth === 0 || t.function.name !== "delegate");
+      if (depth === 0 && step === 1 && lastRun[agentId]) lastRun[agentId].system = messages[0].content;
       const resp = await chatLive(cfg, body, view, agentId);
+      missionTokens(root, agentId, resp);
       if (resp.timings?.predicted_per_second) lastTps = resp.timings.predicted_per_second;
       const msg = resp.choices?.[0]?.message || {};
       const { thinking, clean } = splitThinking(msg.content);
@@ -1444,6 +1453,7 @@ async function runAgent(agentId, history, view, depth, task) {
     throw e;
   } finally {
     lastRecord[agentId] = rec;
+    missionAgentDone(root, agentId, rec);
     logRun(agentId, rec);
     if (rec.outcome !== "error" || rec.steps > 1) {
       setTyping(root, `${cfg.name} is reviewing its work…`);
@@ -1573,6 +1583,8 @@ $("undoMission").addEventListener("click", async () => {
 
 async function startRun(id, text) {
   if (running.has(id)) return;
+  missionStart(id, text);
+  lastRun[id] = { startIdx: historyOf(id).length, system: "" };
   if (settings.autoCheckpoint && settings.workspace) {
     setStatus(id, { state: "thinking", task: text, detail: "Saving an undo point first…" });
     try {
@@ -1594,6 +1606,14 @@ async function startRun(id, text) {
     showFeedback(view, id);
   } catch (e) {
     showText(view, "error", String(e));
+  }
+  const m = await missionEnd(id);
+  const rec = lastRecord[id] || {};
+  if (rec.outcome === "done") {
+    notifyUser("done", `${AGENT_DEFS[id].name} finished`, `${firstLine(text, 80)}\n${firstLine(rec.final, 300)}`);
+    speak(rec.final || "");
+  } else if (m) {
+    notifyUser("error", `${AGENT_DEFS[id].name}: ${rec.outcome || "stopped"}`, `${firstLine(text, 80)}\n${firstLine(rec.final, 300)}`);
   }
   if (settings.currentAgent === id) $("typing")?.remove();
   updateChatButtons();

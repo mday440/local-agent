@@ -61,9 +61,9 @@ fn safe_filename(name: &str) -> Result<String, String> {
     if name.is_empty()
         || name.contains(['/', '\\', ':'])
         || name.starts_with('.')
-        || !name.to_lowercase().ends_with(".gguf")
+        || !(name.to_lowercase().ends_with(".gguf") || (name.starts_with("ggml-") && name.ends_with(".bin")))
     {
-        return Err("File name must be a plain name ending in .gguf".into());
+        return Err("File name must be a plain name ending in .gguf (or a whisper ggml-*.bin)".into());
     }
     Ok(name.to_string())
 }
@@ -78,7 +78,7 @@ pub async fn download_model(
     let filename = safe_filename(&filename)?;
     state.cancel.store(false, Ordering::SeqCst);
     let dest = models_dir(&app).join(&filename);
-    let part = dest.with_extension("gguf.part");
+    let part = dest.with_extension("part");
 
     let emit = |downloaded: u64, total: u64, done: bool, error: Option<String>| {
         let _ = app.emit(

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #14110f;
   --panel: #1d1916;
   --panel-2: #27211c;
@@ -59,7 +60,7 @@ main { flex: 1; min-width: 0; display: flex; }
 .grow { flex: 1; min-width: 220px; }
 label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12.5px; }
 label.toggle { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
-input[type="text"], input[type="number"], select, textarea {
+input[type="text"], input[type="number"], input[type="time"], input[type="password"], select, textarea {
   background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
   padding: 8px 10px; font: inherit;
 }
@@ -266,3 +267,20 @@ details.delegation {
 .engine-extra { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
 .engine-row.small { font-size: 12px; color: var(--muted); gap: 6px; }
 .badge.interrupted { background: rgba(251, 191, 36, 0.16); color: var(--warn); }
+
+/* ---------- missions, mic ---------- */
+.mission-list { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; }
+.mrow { display: grid; grid-template-columns: 130px minmax(0, 1fr) 90px 100px 80px 70px; gap: 12px; align-items: center; padding: 8px 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; }
+button.mrow { cursor: pointer; }
+button.mrow:hover { background: var(--panel-2); }
+.mhead { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+.mtask { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 3px; }
+.mout.ok { color: #34d399; }
+.mout.bad { color: var(--warn); }
+#missionDetail .mrow { grid-template-columns: 120px 70px 90px 90px 80px minmax(0, 1fr); }
+.mic { padding: 8px 10px; display: inline-flex; align-items: center; }
+.mic.recording { color: #fff; background: var(--danger); border-color: var(--danger); animation: pulse 1s infinite; }
+.mic.busy { opacity: 0.5; }
+.composer .mic { align-self: flex-end; }
+#updatePill { margin-top: 8px; width: 100%; }

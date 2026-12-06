@@ -24,6 +24,7 @@ pub struct ServerState {
 
 pub fn engine_port(engine: &str) -> u16 {
     match engine {
+        "voice" => crate::extras::VOICE_PORT,
         "second" => 8091,
         "embed" => 8090,
         _ => PORT,
@@ -34,6 +35,7 @@ fn engine_name(e: Option<String>) -> String {
     match e.as_deref() {
         Some("second") => "second".into(),
         Some("embed") => "embed".into(),
+        Some("voice") => "voice".into(),
         _ => "main".into(),
     }
 }
@@ -198,7 +200,7 @@ pub async fn server_status(state: State<'_, ServerState>, engine: Option<String>
     let mut ready = false;
     if running {
         if let Ok(resp) = reqwest::Client::new()
-            .get(format!("http://127.0.0.1:{port}/health"))
+            .get(format!("http://127.0.0.1:{port}/{}", if engine == "voice" { "" } else { "health" }))
             .timeout(Duration::from_secs(2))
             .send()
             .await
@@ -221,6 +223,35 @@ pub fn server_log(app: AppHandle, engine: Option<String>) -> String {
     let mut buf = Vec::new();
     let _ = f.read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).to_string()
+}
+
+/// Starts whisper.cpp's server for voice input.
+#[tauri::command]
+pub fn voice_start(app: AppHandle, state: State<'_, ServerState>, model_path: String) -> Result<(), String> {
+    stop_inner(&state, "voice");
+    let exe = crate::extras::find_whisper(&app).ok_or("The voice engine (whisper-server) isn't in this build.")?;
+    if !std::path::Path::new(&model_path).exists() {
+        return Err(format!("File not found: {model_path}"));
+    }
+    let log = File::create(log_path(&app, "voice")).map_err(|e| e.to_string())?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(&exe);
+    cmd.arg("-m")
+        .arg(&model_path)
+        .args(["--host", "127.0.0.1", "--port", &crate::extras::VOICE_PORT.to_string()])
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log2));
+    if let Some(dir) = exe.parent() {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let child = cmd.spawn().map_err(|e| format!("Couldn't start the voice engine: {e}"))?;
+    state.engines.lock().unwrap().insert("voice".into(), (child, model_path));
+    Ok(())
 }
 
 /// Embeddings from the memory engine (OpenAI format), one vector per text.
