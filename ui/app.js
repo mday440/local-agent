@@ -1933,20 +1933,34 @@ async function healEngine(port) {
   return healing;
 }
 const unreachable = (e) => /not reachable|error sending request|connection (refused|reset|closed)|os error 10061/i.test(String(e));
+// The model emitted invalid JSON for a tool call and the engine returned a 500. Sampling varies,
+// so re-asking usually yields valid JSON. (More common on weaker/abliterated models.)
+const badToolJson = (e) => /parse tool call arguments|failed to parse tool call|tool call arguments as json/i.test(String(e));
 /** One chat call through the queue, restarting the engine once if it stopped. */
 async function engineChat(cfg, agentId, call) {
   const port = cfg.port || null;
   const onWait = (n) => agentId && setStatus(agentId, { detail: `Waiting for its turn on the engine (${n} ahead)…` });
-  try {
-    return await withEngine(port, onWait, call);
-  } catch (e) {
-    if (!port || !unreachable(e)) throw e;
-    if (agentId) {
-      setStatus(agentId, { detail: "The engine stopped answering. Restarting it…" });
-      logEvent(agentId, "warn", "Engine wasn't answering; restarting it and trying again");
+  for (let jsonRetries = 0; ; jsonRetries++) {
+    try {
+      return await withEngine(port, onWait, call);
+    } catch (e) {
+      // Malformed tool-call JSON: ask the model again a few times before giving up.
+      if (badToolJson(e) && jsonRetries < 3) {
+        if (agentId) {
+          setStatus(agentId, { detail: "The model wrote a malformed tool call; asking it again…" });
+          logEvent(agentId, "warn", "Engine couldn't parse a tool call (bad JSON); retrying");
+        }
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      if (!port || !unreachable(e)) throw e;
+      if (agentId) {
+        setStatus(agentId, { detail: "The engine stopped answering. Restarting it…" });
+        logEvent(agentId, "warn", "Engine wasn't answering; restarting it and trying again");
+      }
+      if (!(await healEngine(port))) throw new Error(`${e}\nThe engine couldn't be restarted. Check Logs → Engine output (often: not enough GPU memory; try a smaller context size).`);
+      return withEngine(port, onWait, call);
     }
-    if (!(await healEngine(port))) throw new Error(`${e}\nThe engine couldn't be restarted. Check Logs → Engine output (often: not enough GPU memory; try a smaller context size).`);
-    return withEngine(port, onWait, call);
   }
 }
 
