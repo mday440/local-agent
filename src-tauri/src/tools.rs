@@ -88,6 +88,15 @@ fn real_path(p: &Path) -> PathBuf {
     base
 }
 
+/// True if a path key sits inside one of the allowed-root keys (both already normalized/lowercased).
+/// A drive-root key like "d:\\" contains anything on that drive; otherwise a child must sit under "root\\".
+fn within_roots(tkey: &str, roots: &[String]) -> bool {
+    roots.iter().any(|r| {
+        let sep = if r.ends_with('\\') { r.clone() } else { format!("{r}\\") };
+        tkey == *r || tkey.starts_with(&sep)
+    })
+}
+
 fn resolve(workspace: &str, input: &str, restrict: bool, extra: &[String]) -> Result<PathBuf, String> {
     let ws = PathBuf::from(workspace);
     let given = Path::new(input.trim());
@@ -101,31 +110,47 @@ fn resolve(workspace: &str, input: &str, restrict: bool, extra: &[String]) -> Re
     };
     let full = normalize(&full);
     if restrict {
-        // Allowed roots: the primary workspace plus any extra folders the user added.
-        let mut allowed: Vec<PathBuf> = Vec::new();
-        if !workspace.trim().is_empty() {
-            if let Ok(p) = ws.canonicalize() {
-                allowed.push(plain(p));
+        // A bare drive letter ("D:") means "current dir of D:" to Windows, not the root; fix it to "D:\\".
+        fn fixup(s: &str) -> PathBuf {
+            let t = s.trim();
+            if t.len() == 2 && t.ends_with(':') && t.as_bytes()[0].is_ascii_alphabetic() {
+                PathBuf::from(format!("{t}\\"))
+            } else {
+                PathBuf::from(t)
             }
+        }
+        // Comparison key: canonicalized if possible (else lexical), lowercased (Windows is
+        // case-insensitive), back-slashes, no trailing slash except on a drive root like "d:\".
+        fn key(p: &Path) -> String {
+            let real = p.canonicalize().map(plain).unwrap_or_else(|_| normalize(p));
+            let mut s = real.to_string_lossy().to_lowercase().replace('/', "\\");
+            while s.len() > 3 && s.ends_with('\\') {
+                s.pop();
+            }
+            s
+        }
+        // Allowed roots: the primary workspace plus any extra folders the user added.
+        let mut roots: Vec<String> = Vec::new();
+        if !workspace.trim().is_empty() {
+            roots.push(key(&fixup(workspace)));
         }
         for f in extra {
-            if f.trim().is_empty() {
-                continue;
-            }
-            if let Ok(p) = PathBuf::from(f).canonicalize() {
-                allowed.push(plain(p));
+            if !f.trim().is_empty() {
+                roots.push(key(&fixup(f)));
             }
         }
-        if allowed.is_empty() {
+        if roots.is_empty() {
             return Err("No workspace folder is set. Pick one in Settings.".into());
         }
         let target = real_path(&full);
-        if allowed.iter().any(|a| target.starts_with(a)) {
+        let tkey = key(&target);
+        if within_roots(&tkey, &roots) {
             return Ok(target);
         }
         return Err(format!(
-            "Blocked: {} is outside the workspace and the allowed folders. Add its folder under Settings \u{2192} Folders, or turn off \"Restrict to workspace\".",
-            full.display()
+            "Blocked: {} is outside the workspace and the allowed folders. Allowed right now: {}. Add its folder under Settings, or turn off \"Restrict to workspace\".",
+            full.display(),
+            roots.join("; ")
         ));
     }
     Ok(full)
@@ -893,5 +918,25 @@ mod plain_tests {
         assert_eq!(super::plain(PathBuf::from(r"\\?\C:\Users\a")), PathBuf::from(r"C:\Users\a"));
         assert_eq!(super::plain(PathBuf::from(r"\\?\UNC\server\share")), PathBuf::from(r"\\?\UNC\server\share"));
         assert_eq!(super::plain(PathBuf::from("/home/x")), PathBuf::from("/home/x"));
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::within_roots;
+    #[test]
+    fn drive_root_contains_children() {
+        let roots = vec!["c:\\shiba10g workspace".to_string(), "d:\\".to_string()];
+        assert!(within_roots("d:\\firmware\\wallet.csproj", &roots));
+        assert!(within_roots("d:\\", &roots));
+        assert!(within_roots("c:\\shiba10g workspace\\a.txt", &roots));
+        assert!(within_roots("c:\\shiba10g workspace", &roots));
+    }
+    #[test]
+    fn blocks_outside_and_sibling_prefixes() {
+        let roots = vec!["c:\\ws".to_string()];
+        assert!(!within_roots("c:\\ws2\\a.txt", &roots)); // sibling, not a child
+        assert!(!within_roots("e:\\secret\\a.txt", &roots));
+        assert!(within_roots("c:\\ws\\sub\\a.txt", &roots));
     }
 }
