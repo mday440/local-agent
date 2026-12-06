@@ -1,6 +1,7 @@
 mod checkpoints;
 mod extras;
 mod guardian;
+mod knowledge;
 mod mcp;
 mod models;
 mod server;
@@ -36,6 +37,18 @@ fn pick_gguf(app: AppHandle) -> Option<String> {
         .add_filter("GGUF model", &["gguf"])
         .blocking_pick_file()
         .map(|p| p.to_string())
+}
+
+#[tauri::command]
+fn pick_text_files(app: AppHandle) -> Vec<String> {
+    app.dialog()
+        .file()
+        .add_filter("Text and docs", &["md", "txt", "html", "htm", "cs", "py", "json", "xml", "xaml", "js", "ts"])
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string())
+        .collect()
 }
 
 #[tauri::command]
@@ -139,6 +152,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pick_folder,
             pick_gguf,
+            pick_text_files,
             open_folder,
             app_info,
             agent_dir,
@@ -172,6 +186,15 @@ pub fn run() {
             extras::missions_clear,
             tools::project_map,
             tools::read_image,
+            tools::blender_find,
+            knowledge::kb_topics,
+            knowledge::kb_read,
+            knowledge::kb_add,
+            knowledge::kb_import_file,
+            knowledge::kb_delete,
+            knowledge::kb_dir_path,
+            knowledge::kb_index_load,
+            knowledge::kb_index_save,
             checkpoints::checkpoint_create,
             checkpoints::checkpoint_list,
             checkpoints::checkpoint_restore,

@@ -1,0 +1,202 @@
+// Knowledge library: reference documents by topic that agents search before relying on memory.
+// Search uses the memory engine (meaning) when it's running, keywords otherwise.
+
+let kbTopics = [];
+const kbIndexes = {}; // topic -> { sig, mode, chunks: [{ doc, text, vec? }] }
+const kbSlug = (s) => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+
+async function refreshKbTopics() {
+  kbTopics = await invoke("kb_topics").catch(() => []);
+  return kbTopics;
+}
+
+function chunkDoc(name, text) {
+  const paras = String(text).split(/\n{2,}/);
+  const chunks = [];
+  let cur = "";
+  for (const p of paras) {
+    if (cur && cur.length + p.length > 1100) {
+      chunks.push(cur);
+      cur = cur.slice(-150); // a little overlap keeps context across the cut
+    }
+    cur += (cur ? "\n\n" : "") + p;
+    while (cur.length > 1800) {
+      chunks.push(cur.slice(0, 1500));
+      cur = cur.slice(1350);
+    }
+  }
+  if (cur.trim()) chunks.push(cur);
+  return chunks.map((t) => ({ doc: name, text: t.trim() })).filter((c) => c.text.length > 30);
+}
+
+async function kbIndex(topic) {
+  const docs = await invoke("kb_read", { topic });
+  const sig = docs.map((d) => `${d.name}:${d.content.length}`).join("|");
+  const wantEmbed = engineOk("embed");
+  let idx = kbIndexes[topic];
+  if (!idx || idx.sig !== sig) idx = (await invoke("kb_index_load", { topic }).catch(() => null)) || null;
+  if (idx && idx.sig === sig && (idx.mode === "embed" || !wantEmbed)) return (kbIndexes[topic] = idx);
+  const chunks = docs.flatMap((d) => chunkDoc(d.name, d.content));
+  idx = { sig, mode: "keyword", chunks };
+  if (wantEmbed && chunks.length) {
+    try {
+      const vecs = await embedTexts(chunks.map((c) => c.text), "doc");
+      chunks.forEach((c, i) => (c.vec = vecs[i].map((x) => Math.round(x * 1e4) / 1e4)));
+      idx.mode = "embed";
+    } catch (e) {
+      console.warn("knowledge embedding failed; keyword search only", e);
+    }
+  }
+  kbIndexes[topic] = idx;
+  invoke("kb_index_save", { topic, index: idx }).catch(() => {});
+  return idx;
+}
+
+async function searchKnowledge(query, topic) {
+  await refreshKbTopics();
+  if (!kbTopics.length) return "The knowledge library is empty. (The user can add documents on the Knowledge tab, or ask the Lead to build a library.)";
+  const topics = topic ? [kbSlug(topic)].filter((t) => kbTopics.some((k) => k.topic === t)) : kbTopics.map((k) => k.topic);
+  if (!topics.length) return `No topic "${topic}". Topics: ${kbTopics.map((k) => k.topic).join(", ")}`;
+  const words = String(query).toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+  let qvec = null;
+  const scored = [];
+  for (const t of topics) {
+    const idx = await kbIndex(t);
+    if (idx.mode === "embed" && !qvec && engineOk("embed")) {
+      try { [qvec] = await embedTexts([String(query)], "query"); } catch {}
+    }
+    for (const c of idx.chunks) {
+      let s;
+      if (qvec && c.vec) s = cosine(qvec, c.vec);
+      else {
+        const low = c.text.toLowerCase();
+        s = words.reduce((n, w) => n + (low.includes(w) ? 1 + Math.min(3, low.split(w).length - 2) * 0.2 : 0), 0) / Math.max(1, words.length);
+      }
+      scored.push([s, t, c]);
+    }
+  }
+  const top = scored.filter(([s]) => s > (qvec ? 0.4 : 0.3)).sort((a, b) => b[0] - a[0]).slice(0, 6);
+  if (!top.length) return `Nothing in the library matches "${query}" closely.`;
+  return top.map(([, t, c]) => `--- ${t}/${c.doc} ---\n${c.text}`).join("\n\n");
+}
+
+async function kbToolCall(name, args) {
+  try {
+    if (name === "search_knowledge") return await searchKnowledge(args.query || "", args.topic || "");
+    if (name === "list_knowledge") {
+      await refreshKbTopics();
+      if (!kbTopics.length) return "The knowledge library is empty.";
+      const out = [];
+      for (const k of kbTopics) {
+        const docs = await invoke("kb_read", { topic: k.topic });
+        out.push(`${k.topic} (${k.docs} docs): ${docs.map((d) => d.name).join(", ")}`);
+      }
+      return out.join("\n");
+    }
+    if (name === "add_knowledge") {
+      const saved = await invoke("kb_add", { topic: args.topic || "", title: args.title || "doc", content: args.content || "", source: args.source_url || null });
+      await refreshKbTopics();
+      renderKnowledgeView();
+      return `Saved "${saved}" to the ${kbSlug(args.topic)} library.`;
+    }
+  } catch (e) {
+    return `ERROR: ${e}`;
+  }
+  return `ERROR: unknown tool ${name}`;
+}
+const KB_TOOLS = new Set(["search_knowledge", "list_knowledge", "add_knowledge"]);
+
+function kbPromptLine() {
+  if (!kbTopics.length) return "";
+  return `\n\nKnowledge library (reference documents the user collected): ${kbTopics.map((k) => `${k.topic} (${k.docs} docs)`).join(", ")}. Search it with search_knowledge before relying on memory for these subjects.`;
+}
+
+// ---------- Knowledge tab ----------
+async function renderKnowledgeView() {
+  const box = $("kbTopics");
+  if (!box) return;
+  await refreshKbTopics();
+  $("kbTopicList").innerHTML = kbTopics.map((k) => `<option value="${escapeHtml(k.topic)}"></option>`).join("");
+  box.innerHTML = kbTopics.length ? "" : '<p class="hint">No topics yet. Add documents below, or ask the Lead to build a library.</p>';
+  for (const k of kbTopics) {
+    const el = document.createElement("details");
+    el.className = "kb-topic";
+    el.innerHTML = `<summary><b>${escapeHtml(k.topic)}</b> <span class="muted">${k.docs} docs · ${fmtSize(k.bytes)}</span></summary><div class="kb-docs">Loading…</div>
+      <div class="row"><button class="btn ghost small" data-a="open">Open folder</button><button class="btn ghost small danger" data-a="del">Delete topic</button></div>`;
+    el.addEventListener("toggle", async () => {
+      if (!el.open) return;
+      const docs = await invoke("kb_read", { topic: k.topic }).catch(() => []);
+      const list = el.querySelector(".kb-docs");
+      list.innerHTML = docs.length ? "" : '<p class="hint">Empty.</p>';
+      for (const d of docs) {
+        const row = document.createElement("div");
+        row.className = "model-item";
+        const src = (d.content.match(/^Source: (.+)$/m) || [])[1];
+        row.innerHTML = `<div><div>${escapeHtml(d.name)}</div><div class="model-size">${fmtSize(d.content.length)}${src ? " · " + escapeHtml(src.slice(0, 90)) : ""}</div></div>`;
+        const b = document.createElement("button");
+        b.className = "btn ghost small danger";
+        b.textContent = "Remove";
+        b.onclick = async () => {
+          await invoke("kb_delete", { topic: k.topic, name: d.name });
+          delete kbIndexes[k.topic];
+          renderKnowledgeView();
+        };
+        row.appendChild(b);
+        list.appendChild(row);
+      }
+    });
+    el.querySelector('[data-a="open"]').onclick = async () => invoke("open_folder", { path: await invoke("kb_dir_path", { topic: k.topic }) });
+    el.querySelector('[data-a="del"]').onclick = async () => {
+      if (!(await askConfirm("Delete this topic?", k.topic, `Removes all ${k.docs} documents in "${k.topic}".`))) return;
+      await invoke("kb_delete", { topic: k.topic, name: null });
+      delete kbIndexes[k.topic];
+      renderKnowledgeView();
+    };
+    box.appendChild(el);
+  }
+}
+const kbMsg = (t) => ($("kbMsg").textContent = t);
+$("kbSave").addEventListener("click", async () => {
+  try {
+    const name = await invoke("kb_add", { topic: $("kbTopic").value, title: $("kbTitle").value || "Notes", content: $("kbContent").value, source: null });
+    kbMsg(`Saved ${name}.`);
+    $("kbContent").value = "";
+    $("kbTitle").value = "";
+    renderKnowledgeView();
+  } catch (e) { kbMsg(String(e)); }
+});
+$("kbImport").addEventListener("click", async () => {
+  if (!kbSlug($("kbTopic").value)) return kbMsg("Type a topic name first.");
+  const files = await invoke("pick_text_files");
+  let ok = 0;
+  for (const f of files) {
+    try { await invoke("kb_import_file", { topic: $("kbTopic").value, path: f }); ok++; } catch (e) { kbMsg(String(e)); }
+  }
+  if (files.length) kbMsg(`Imported ${ok} of ${files.length} files.`);
+  renderKnowledgeView();
+});
+$("kbUrlAdd").addEventListener("click", async () => {
+  const url = $("kbUrl").value.trim();
+  if (!kbSlug($("kbTopic").value)) return kbMsg("Type a topic name first.");
+  if (!/^https?:\/\//.test(url)) return kbMsg("Enter a full web address (https://…).");
+  kbMsg("Fetching…");
+  let text = await invoke("run_tool", { name: "browse_page", args: { url }, workspace: settings.workspace, restrict: settings.restrict });
+  if (text.startsWith("ERROR")) text = await invoke("run_tool", { name: "fetch_url", args: { url }, workspace: settings.workspace, restrict: settings.restrict });
+  if (text.startsWith("ERROR")) return kbMsg(text);
+  const title = (text.match(/^Title: (.+)$/m) || [])[1] || url.replace(/^https?:\/\//, "");
+  try {
+    const name = await invoke("kb_add", { topic: $("kbTopic").value, title, content: text.replace(/^(Title: .*|HTTP \d+.*)\n/, ""), source: url });
+    kbMsg(`Saved ${name}.`);
+    $("kbUrl").value = "";
+    renderKnowledgeView();
+  } catch (e) { kbMsg(String(e)); }
+});
+$("kbBuild").addEventListener("click", () => {
+  const subject = $("kbSubject").value.trim();
+  if (!subject) return kbMsg("Describe what the library should cover.");
+  if (running.has("lead")) return kbMsg("The Lead is busy. Try again when it's done.");
+  $("kbSubject").value = "";
+  document.querySelector('.nav[data-view="team"]').click();
+  startRun("lead", `Build a knowledge library on: ${subject}. Plan the key subtopics, have Research collect authoritative reference material (official documentation, guides, API references, worked examples) and save each source with add_knowledge under a short topic name, then check the result with list_knowledge and tell me what's in it.`);
+});
+document.querySelector('.nav[data-view="knowledge"]').addEventListener("click", renderKnowledgeView);

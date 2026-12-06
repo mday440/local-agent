@@ -304,3 +304,9 @@ button.mrow:hover { background: var(--panel-2); }
 .setup-item.ok .si-state { color: #34d399; }
 .bar.overall { height: 10px; }
 .setup-summary { margin: 0; padding-left: 20px; line-height: 1.8; }
+
+/* ---------- knowledge library ---------- */
+.kb-topic { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.kb-topic:last-child { border-bottom: 0; }
+.kb-topic summary { cursor: pointer; }
+.kb-docs { margin: 8px 0 0 14px; }

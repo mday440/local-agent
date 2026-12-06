@@ -208,3 +208,13 @@ async function installUpdate() {
 $("updateCheck").addEventListener("click", () => checkUpdates(false));
 $("updateInstall").addEventListener("click", installUpdate);
 $("updatePill").addEventListener("click", installUpdate);
+
+
+// ---------- Blender ----------
+async function refreshBlender() {
+  $("blenderPath").value = settings.blenderPath || "";
+  const found = await invoke("blender_find").catch(() => null);
+  $("blenderStatus").textContent = settings.blenderPath ? "Using the path below." : found ? `Found Blender: ${found}` : "Blender not found. Install it, then reopen Settings.";
+}
+$("blenderPath").addEventListener("change", (e) => { settings.blenderPath = e.target.value.trim(); saveSettings(); refreshBlender(); });
+document.querySelector('.nav[data-view="settings"]').addEventListener("click", refreshBlender);

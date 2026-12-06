@@ -20,6 +20,7 @@
       <button class="nav" data-view="chat">Chat</button>
       <button class="nav" data-view="missions">Missions</button>
       <button class="nav" data-view="agents">Agents</button>
+      <button class="nav" data-view="knowledge">Knowledge</button>
       <button class="nav" data-view="tools">Tools</button>
       <button class="nav" data-view="models">Models</button>
       <button class="nav" data-view="settings">Settings</button>
@@ -122,6 +123,37 @@
       <div class="scroll">
         <p class="hint">Each agent can use the built-in engine or its own OpenAI-compatible server (llama-server, LM Studio or vLLM on another PC, or a rented GPU). Give the Code agent the strongest model you have.</p>
         <div id="agentCards" class="stack"></div>
+      </div>
+    </section>
+
+    <!-- KNOWLEDGE LIBRARY -->
+    <section class="view" id="view-knowledge">
+      <header class="topbar"><h1>Knowledge</h1></header>
+      <div class="scroll">
+        <p class="hint">Reference documents agents search before relying on memory, grouped by topic (for example <b>csharp</b> or <b>blender</b>). With the memory engine running, search works by meaning; otherwise by keywords.</p>
+        <div class="card">
+          <h3>Have the Lead build a library</h3>
+          <div class="row">
+            <label class="grow">What should it cover? <input type="text" id="kbSubject" placeholder="e.g. C# desktop apps with WPF and .NET 8, or Blender Python scripting for modeling and rendering" /></label>
+            <button class="btn primary" id="kbBuild">Build library</button>
+          </div>
+        </div>
+        <div class="card"><h3>Topics</h3><div id="kbTopics"></div></div>
+        <div class="card">
+          <h3>Add documents yourself</h3>
+          <div class="row">
+            <label>Topic <input type="text" id="kbTopic" list="kbTopicList" placeholder="csharp" /></label>
+            <datalist id="kbTopicList"></datalist>
+            <button class="btn ghost" id="kbImport">Import files…</button>
+          </div>
+          <div class="row">
+            <label class="grow">From a web page <input type="text" id="kbUrl" placeholder="https://learn.microsoft.com/…" /></label>
+            <button class="btn ghost" id="kbUrlAdd">Add page</button>
+          </div>
+          <div class="row"><label class="grow">Or paste text: title <input type="text" id="kbTitle" placeholder="e.g. WPF data binding notes" /></label></div>
+          <textarea id="kbContent" rows="5" placeholder="Paste notes, docs or examples here"></textarea>
+          <div class="row"><button class="btn" id="kbSave">Save to library</button><span class="status-text" id="kbMsg"></span></div>
+        </div>
       </div>
     </section>
 
@@ -244,6 +276,14 @@
           </div>
         </div>
         <div class="card">
+          <h3>3D (Blender)</h3>
+          <p class="hint">The Studio agent builds and renders 3D scenes by scripting Blender. Install Blender from blender.org (or run <code>winget install BlenderFoundation.Blender</code>); it's found automatically.</p>
+          <div class="row">
+            <span class="status-text" id="blenderStatus"></span>
+            <label class="grow">Blender path (only if not found) <input type="text" id="blenderPath" placeholder="C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" /></label>
+          </div>
+        </div>
+        <div class="card">
           <h3>Updates</h3>
           <div class="row"><span class="status-text" id="updateStatus">Not checked yet.</span><button class="btn ghost" id="updateCheck">Check for updates</button><button class="btn primary hidden" id="updateInstall">Install update and restart</button></div>
         </div>
@@ -346,6 +386,7 @@
   <script src="extras.js"></script>
   <script src="missions.js"></script>
   <script src="setup.js"></script>
+  <script src="knowledge.js"></script>
   <script src="boot.js"></script>
 </body>
 </html>

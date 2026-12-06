@@ -126,7 +126,7 @@ fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Missing argument: {key}"))
 }
 
-fn strip_html(html: &str) -> String {
+pub fn strip_html(html: &str) -> String {
     let mut s = html.to_string();
     for tag in ["script", "style", "noscript", "svg"] {
         loop {
@@ -192,6 +192,37 @@ pub fn split_args(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// Finds Blender: the newest "Blender x.y" folder under Program Files, or blender on PATH.
+pub fn blender_path() -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(var) {
+            let root = PathBuf::from(base).join("Blender Foundation");
+            for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+                let exe = e.path().join("blender.exe");
+                if exe.exists() {
+                    found.push(exe);
+                }
+            }
+        }
+    }
+    found.sort();
+    if let Some(p) = found.pop() {
+        return Some(p);
+    }
+    for p in ["/usr/bin/blender", "/Applications/Blender.app/Contents/MacOS/Blender"] {
+        if std::path::Path::new(p).exists() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub fn blender_find() -> Option<String> {
+    blender_path().map(|p| p.to_string_lossy().to_string())
 }
 
 /// Finds Microsoft Edge (always on Windows) or Chrome/Chromium.
@@ -506,6 +537,44 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
                 text.push_str(&err);
             }
             Ok(truncate(format!("exit code: {}\n{}", out.status.code().unwrap_or(-1), text), MAX_OUT))
+        }
+        "blender_run" => {
+            let script = arg(args, "script")?;
+            let exe = match args.get("_blender_path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                Some(p) => PathBuf::from(p),
+                None => blender_path().ok_or("Blender isn't installed (or wasn't found). Install it from blender.org or with: winget install BlenderFoundation.Blender — or set its path in Settings.")?,
+            };
+            let ws = if workspace.trim().is_empty() { std::env::temp_dir() } else { PathBuf::from(workspace) };
+            let dir = ws.join(".shiba").join("blender");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let file = dir.join(format!("script-{}.py", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
+            std::fs::write(&file, script).map_err(|e| e.to_string())?;
+            let secs = args.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(600).clamp(10, 1800);
+            let mut cmd = tokio::process::Command::new(&exe);
+            cmd.arg("-b");
+            if let Some(blend) = args.get("blend_file").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                cmd.arg(resolve(workspace, blend, restrict)?);
+            }
+            cmd.arg("--python-exit-code").arg("1").arg("--python").arg(&file).current_dir(&ws).kill_on_drop(true);
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000);
+            let out = tokio::time::timeout(Duration::from_secs(secs), cmd.output())
+                .await
+                .map_err(|_| format!("Blender timed out after {secs}s"))?
+                .map_err(|e| format!("Couldn't start Blender: {e}"))?;
+            let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.trim().is_empty() {
+                text.push_str("\n[stderr]\n");
+                text.push_str(&err);
+            }
+            // Keep the end: that's where errors and "Saved:" lines are.
+            let tail: String = if text.chars().count() > 12_000 {
+                format!("...[earlier output cut]\n{}", text.chars().skip(text.chars().count() - 12_000).collect::<String>())
+            } else {
+                text
+            };
+            Ok(format!("exit code: {}\nscript: {}\n{}", out.status.code().unwrap_or(-1), file.display(), tail))
         }
         "delete_path" => {
             let path = resolve(workspace, arg(args, "path")?, restrict)?;

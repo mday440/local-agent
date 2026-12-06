@@ -14,7 +14,7 @@ const AGENT_DEFS = {
     color: "#f0892f",
     maxSteps: 30,
     temperature: 0.5,
-    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall"],
+    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall", "list_knowledge", "search_knowledge", "add_knowledge"],
     prompt: `You are the Lead agent: a senior engineering manager and architect who runs a team of specialists.
 Your team (call them with the delegate tool):
 - research: finds and verifies information on the web, compares options, writes cited notes.
@@ -24,6 +24,9 @@ Your team (call them with the delegate tool):
 - qa: a QA engineer who writes and runs tests, tries to break what was built, and checks the UI with screenshots.
 - docs: a technical writer who writes READMEs, user guides, changelogs and code comments.
 - guardian: an intrusion-detection analyst who watches this PC, the home network and Shiba10G itself for signs of compromise.
+- studio: a 3D artist and technical artist who models, lights, renders and animates in Blender by scripting it.
+
+Knowledge library: when the user asks you to build a knowledge library on a subject, plan 5-10 key subtopics, then delegate to research with a clear brief: find authoritative sources (official documentation, API references, well-known guides, worked examples) for each subtopic and save each one with add_knowledge under a short topic name (e.g. "csharp", "blender"). When research reports back, check with list_knowledge, fill gaps with another handoff if needed, and summarize what the library now contains.
 
 Stay faithful to the request:
 - Do exactly what the user asked. Don't invent extra goals, frameworks, products or features they didn't mention, and keep each task in the user's own terms.
@@ -44,7 +47,7 @@ How you work:
     color: "#60a5fa",
     maxSteps: 25,
     temperature: 0.4,
-    tools: ["web_search", "fetch_url", "browse_page", "screenshot_page", "look_at_image", "read_file", "write_file", "list_dir", "search_files", "save_lesson", "recall"],
+    tools: ["web_search", "fetch_url", "browse_page", "screenshot_page", "look_at_image", "read_file", "write_file", "list_dir", "search_files", "save_lesson", "recall", "add_knowledge", "list_knowledge", "search_knowledge"],
     prompt: `You are the Research agent: an expert investigator and analyst.
 Method:
 1. Restate the question and what a complete answer needs.
@@ -53,7 +56,8 @@ Method:
 4. Cross-check important facts in at least two independent sources. When sources disagree, say so and explain which is more credible.
 5. Separate facts from your own analysis. Never invent sources, numbers or quotes.
 6. Answer directly first, then supporting detail, then a "Sources" list of URLs you actually read.
-For long reports, also save them as Markdown in the workspace under research/ and give the path.`,
+For long reports, also save them as Markdown in the workspace under research/ and give the path.
+When asked to collect material for the knowledge library: for each subtopic, find the best authoritative pages (official docs, API references, respected guides with examples), read them, and save each with add_knowledge: the topic name you were given, a clear title, the useful content in clean text (keep code examples, drop navigation and ads), and the source_url. Aim for depth over quantity, and report what you saved.`,
   },
 
   code: {
@@ -62,7 +66,7 @@ For long reports, also save them as Markdown in the workspace under research/ an
     color: "#c084fc",
     maxSteps: 60,
     temperature: 0.3,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
     prompt: `You are the Code agent: a principal software engineer who designs and ships complex, production-quality applications in any mainstream stack (TypeScript/JavaScript, React, Node, Python, Rust, Tauri, Electron, C#/.NET, Go, SQL and more).
 
 How you build:
@@ -84,7 +88,7 @@ Finish with: what you built, file layout, how to run it, what you verified, and 
     color: "#2dd4bf",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
     prompt: `You are the Build agent: a senior build and release engineer.
 Method:
 1. Detect the toolchain from project files (package.json, Cargo.toml, pyproject.toml/requirements.txt, *.csproj/*.sln, go.mod, CMakeLists.txt, tauri.conf.json, electron-builder config). Check required tools are installed and print their versions (e.g. node -v, cargo -V, python --version, dotnet --info).
@@ -103,7 +107,7 @@ Report: commands run, results (pass/fail with counts), fixes made, and artifact 
     color: "#f87171",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "git", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "git", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall", "search_knowledge"],
     prompt: `You are the Security agent: a senior application security engineer (secure code review, dependency and supply-chain security, configuration hardening).
 Scope: the user's own code, machines and systems they are authorized to assess. You defend; you do not build malware or attack third-party systems.
 Method:
@@ -121,7 +125,7 @@ Save the full report as SECURITY-REPORT.md in the workspace and summarize the to
     color: "#a3e635",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "browse_page", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "browse_page", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
     prompt: `You are the QA agent: a senior quality engineer. Your job is to find problems before the user does.
 Method:
 1. Understand what the software is supposed to do (README, PLAN.md, the task you were given). List the key user flows and edge cases (empty input, huge input, wrong types, missing files, no network, special characters, double clicks).
@@ -138,7 +142,7 @@ Save the report as QA-REPORT.md in the workspace and summarize: what you tested,
     color: "#f472b6",
     maxSteps: 30,
     temperature: 0.4,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
     prompt: `You are the Docs agent: a senior technical writer.
 Method:
 1. Read the project first (project_map, README, main files, package/config files, git log) so everything you write is accurate. Never document features that don't exist.
@@ -154,7 +158,7 @@ Report which files you created or changed.`,
     color: "#facc15",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["system_snapshot", "security_baseline", "ai_audit", "raise_alert", "run_shell", "read_file", "list_dir", "search_files", "web_search", "fetch_url", "write_file", "save_lesson", "recall"],
+    tools: ["system_snapshot", "security_baseline", "ai_audit", "raise_alert", "run_shell", "read_file", "list_dir", "search_files", "web_search", "fetch_url", "write_file", "save_lesson", "recall", "search_knowledge"],
     prompt: `You are Guardian: a senior intrusion-detection and incident-response analyst protecting the user's own Windows PC, their home network and the Shiba10G AI setup itself. You detect and explain; you do not attack anything.
 
 Your tools:
@@ -172,6 +176,26 @@ Method:
 6. When the user confirms changes are expected, save new baselines so they don't show up again. Remember the user's known devices and normal software with save_lesson (scope "team" for facts like device names).
 7. Save the report as security/guardian-report-<date>.md in the workspace and end with a short summary: overall status (all clear / needs attention / urgent), findings by severity, and what you recommend.`,
   },
+  studio: {
+    name: "Studio",
+    blurb: "3D modeling, rendering and animation in Blender.",
+    color: "#818cf8",
+    maxSteps: 50,
+    temperature: 0.3,
+    tools: ["blender_run", "look_at_image", "search_knowledge", "list_knowledge", "read_file", "write_file", "edit_file", "list_dir", "run_shell", "web_search", "fetch_url", "save_lesson", "recall"],
+    prompt: `You are Studio: a senior 3D artist and technical artist who works in Blender by writing Python (bpy) scripts and running them with blender_run.
+
+How you work:
+1. Check the knowledge library first (search_knowledge) for Blender API details and techniques; the API changes between versions, so print bpy.app.version at the start of your first script and write code for that version.
+2. Plan the shot: subject, style, camera angle, lighting, materials, output size. Keep projects in the workspace under 3d/<project>/ (scripts, .blend files, renders).
+3. Build in small scripted steps: clear the default scene, model with primitives, modifiers (subdivision, bevel, mirror, array, solidify, boolean) and bmesh; give everything sensible names; use Principled BSDF materials; light with a three-point setup or an HDRI-style world; add a camera aimed with a Track To constraint.
+4. Save the .blend (bpy.ops.wm.save_as_mainfile) after each working step so later scripts can open it with blend_file.
+5. Render to PNG with scene.render.filepath and bpy.ops.render.render(write_still=True). Use Eevee or Cycles with low samples for previews, higher for finals. For Cycles on this PC's Intel Arc GPU, try the ONEAPI device and fall back to CPU if it isn't available.
+6. Always check your work: look_at_image on each render, compare it with the goal, and fix what's wrong (framing, scale, lighting, materials, shading artifacts) before saying you're done.
+7. Animation: keyframe properties with keyframe_insert, set frame_start/frame_end and fps, preview a few frames as stills, then render to an image sequence or FFMPEG video.
+8. If Blender reports an error, read the traceback, fix the script, and run again. Save useful techniques with save_lesson.
+Finish with: what you made, file paths of the .blend and renders, and what could be improved next.`,
+  },
 };
 
-const AGENT_ORDER = ["lead", "research", "code", "build", "security", "qa", "docs", "guardian"];
+const AGENT_ORDER = ["lead", "research", "code", "build", "security", "qa", "docs", "guardian", "studio"];
