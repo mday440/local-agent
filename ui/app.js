@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 const PRESETS = [
   { name: "Qwen3 8B", tag: "Main engine", desc: "Best all-round pick for a 10 GB card. Good at tools. ~5 GB.",
     files: [{ url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", file: "Qwen3-8B-Q4_K_M.gguf" }] },
+  { name: "Qwen3 8B (abliterated)", tag: "Main · no refusals", desc: "Qwen3 8B with the model's refusals removed, so it won't decline a task. Same size, speed and tool-calling as the standard Qwen3 8B — a drop-in swap. ~5 GB.",
+    files: [{ url: "https://huggingface.co/DevQuasar/huihui-ai.Qwen3-8B-abliterated-GGUF/resolve/main/huihui-ai.Qwen3-8B-abliterated.Q4_K_M.gguf", file: "Qwen3-8B-abliterated-Q4_K_M.gguf" }] },
   { name: "Qwen3 4B", tag: "Main or second", desc: "Faster and lighter, a bit less smart. ~2.5 GB.",
     files: [{ url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", file: "Qwen3-4B-Q4_K_M.gguf" }] },
   { name: "Qwen2.5 Coder 7B", tag: "Code agent", desc: "Trained mainly on code. Run it as the second engine and point the Code agent at it. ~4.7 GB.",
@@ -529,10 +531,19 @@ async function refreshModels() {
 
   const box = $("installed");
   box.innerHTML = models.length ? "" : '<p class="hint">Nothing downloaded yet.</p>';
+  const isAux = (name) => /mmproj|embed|nomic/i.test(name);
   for (const m of models) {
     const row = document.createElement("div");
     row.className = "model-item";
-    row.innerHTML = `<div><div>${escapeHtml(m.name)}</div><div class="model-size">${fmtSize(m.size)}</div></div>`;
+    const active = m.path === settings.engines.main.model;
+    row.innerHTML = `<div><div>${escapeHtml(m.name)}${active ? ' <span class="tag">main model</span>' : ""}</div><div class="model-size">${fmtSize(m.size)}</div></div>`;
+    if (!active && !isAux(m.name)) {
+      const use = document.createElement("button");
+      use.className = "btn small";
+      use.textContent = "Use as main model";
+      use.onclick = () => switchMainModel(m);
+      row.appendChild(use);
+    }
     const del = document.createElement("button");
     del.className = "btn ghost small danger";
     del.textContent = "Delete";
@@ -544,6 +555,38 @@ async function refreshModels() {
     row.appendChild(del);
     box.appendChild(row);
   }
+}
+
+// Switch the main engine to another downloaded model. Lessons, team memory, the
+// knowledge library, missions, checkpoints and settings are all kept — only the model file changes.
+async function switchMainModel(m) {
+  const ok = await askConfirm(
+    "Switch main model",
+    "Everything the team has learned is kept",
+    `Switch the main engine to:\n${m.name}\n\nKept exactly as they are: every agent's lessons, team memory, the knowledge library, missions, undo points and all your settings. Only the model file changes.\n\nThe engine restarts, which takes up to a minute.`
+  );
+  if (!ok) return;
+  const box = $("installed");
+  const note = document.createElement("p");
+  note.className = "hint";
+  note.textContent = `Switching to ${m.name}… the engine is restarting.`;
+  box.prepend(note);
+  settings.engines.main.model = m.path;
+  settings.lastModel = m.path;
+  saveSettings();
+  renderEngineCards();
+  try {
+    await invoke("stop_server", { engine: "main" });
+    await startEngine("main");
+    for (let i = 0; i < 120 && !engineOk("main"); i++) { await new Promise((r) => setTimeout(r, 1000)); await pollEngine(); if (!engineState.main?.running && engineState.main?.exit_code != null) break; }
+    note.textContent = engineOk("main")
+      ? `Now running ${m.name}. Your agents and everything they've learned are unchanged.`
+      : `Switched to ${m.name}, but the engine didn't come up — it may not fit in GPU memory. Check Logs → Engine output, or switch back.`;
+  } catch (e) {
+    note.textContent = `Couldn't switch: ${e}`;
+  }
+  pollEngine();
+  await refreshModels();
 }
 
 function renderPresets() {

@@ -196,9 +196,9 @@
         <div class="row"><button class="btn" id="rerunSetup">Run one-click setup</button><span class="hint">Downloads a recommended set of models and configures the engines.</span></div>
         <div class="card">
           <h3>How many agents work at once</h3>
-          <p class="hint"><b>Team mode</b> lets 3 agents use the main engine at the same time: it compresses each agent's working memory (8-bit cache), uses a 12k context and turns off the speed-boost model so three fit in 10 GB. If 3 don't fit, it automatically tries 2. <b>Solo mode</b> gives one agent the whole engine with the speed boost.</p>
+          <p class="hint"><b>Team mode</b> lets 2 agents use the main engine at the same time: it compresses each agent's working memory (8-bit cache) and turns off the speed-boost model so both fit in 10 GB with room to spare. Set how many run at once in Settings. <b>Solo mode</b> gives one agent the whole engine with the speed boost.</p>
           <div class="row">
-            <button class="btn primary" id="teamMode">Team mode (3 at once)</button>
+            <button class="btn primary" id="teamMode">Team mode (2+ at once)</button>
             <button class="btn ghost" id="soloMode">Solo mode (1 at a time)</button>
             <span class="status-text" id="modeMsg"></span>
           </div>
