@@ -209,7 +209,7 @@ details.delegation {
 .trail { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; font-size: 13px; }
 .trail .arrow { color: var(--muted); }
 .trail .now { text-decoration: underline; text-underline-offset: 4px; }
-.dens { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
+.dens { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
 .den-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .den-name { font-weight: 700; font-size: 16px; color: var(--agent); }
 .lead-den .den-name { font-size: 20px; }

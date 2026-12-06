@@ -139,6 +139,7 @@ pub fn run() {
             server::chat_stream,
             server::embed,
             tools::project_map,
+            tools::read_image,
             checkpoints::checkpoint_create,
             checkpoints::checkpoint_list,
             checkpoints::checkpoint_restore,

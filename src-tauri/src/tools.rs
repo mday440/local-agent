@@ -153,6 +153,99 @@ fn strip_html(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Splits a command line into arguments, honouring "double" and 'single' quotes.
+pub fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut has = false;
+    for c in s.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '"') | (None, '\'') => {
+                quote = Some(c);
+                has = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if has || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if has || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Finds Microsoft Edge (always on Windows) or Chrome/Chromium.
+fn browser_path() -> Option<PathBuf> {
+    let mut c: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(var) {
+            c.push(PathBuf::from(&base).join("Microsoft/Edge/Application/msedge.exe"));
+            c.push(PathBuf::from(&base).join("Google/Chrome/Application/chrome.exe"));
+        }
+    }
+    for p in ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"] {
+        c.push(PathBuf::from(p));
+    }
+    c.into_iter().find(|p| p.exists())
+}
+
+/// Runs the browser headless (separate profile, so it never touches your normal browser) and returns stdout.
+async fn headless_browser(extra: &[&str]) -> Result<String, String> {
+    let exe = browser_path().ok_or("No Edge or Chrome found for the built-in browser.")?;
+    let url = extra.last().copied().unwrap_or("");
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:")) {
+        return Err("URL must start with http://, https:// or file:".into());
+    }
+    let profile = std::env::temp_dir().join("shiba10g-browser");
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--no-first-run")
+        .arg("--disable-extensions")
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .args(extra)
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
+        .await
+        .map_err(|_| "The page took too long to load (60s)".to_string())?
+        .map_err(|e| format!("Couldn't start the browser: {e}"))?;
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Reads an image for the vision model, as a data URL.
+#[tauri::command]
+pub fn read_image(workspace: String, path: String, restrict: bool) -> Result<String, String> {
+    use base64::Engine as _;
+    let p = resolve(&workspace, &path, restrict)?;
+    let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        _ => return Err("Only png, jpg, webp, gif or bmp images can be viewed.".into()),
+    };
+    let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    if bytes.len() > 12 * 1024 * 1024 {
+        return Err("Image is over 12 MB.".into());
+    }
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
 pub const SKIP_DIRS: &[&str] = &[
     ".git", "node_modules", "target", "dist", "build", "__pycache__", ".venv", "venv", ".next", "bin", "obj",
 ];
@@ -342,6 +435,65 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
                 return Err(format!("{} is not a folder", root.display()));
             }
             Ok(format!("{}\n{}", root.display(), build_map(&root, 12_000)))
+        }
+        "browse_page" => {
+            let url = arg(args, "url")?;
+            let html = headless_browser(&["--dump-dom", "--virtual-time-budget=8000", url]).await?;
+            let text = strip_html(&html);
+            let title = html
+                .split("<title")
+                .nth(1)
+                .and_then(|t| t.split_once('>'))
+                .map(|(_, r)| r.split("</title>").next().unwrap_or("").trim().to_string())
+                .unwrap_or_default();
+            Ok(truncate(format!("Title: {title}\n{text}"), MAX_OUT))
+        }
+        "screenshot_page" => {
+            let url = arg(args, "url")?;
+            let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(1280).clamp(320, 3840);
+            let height = args.get("height").and_then(|v| v.as_u64()).unwrap_or(900).clamp(240, 4000);
+            let dir = if workspace.trim().is_empty() {
+                std::env::temp_dir().join("shiba10g-screens")
+            } else {
+                PathBuf::from(workspace).join(".shiba").join("screens")
+            };
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let file = dir.join(format!("shot-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            let shot = format!("--screenshot={}", file.display());
+            let size = format!("--window-size={width},{height}");
+            headless_browser(&[&shot, &size, "--hide-scrollbars", "--virtual-time-budget=8000", url]).await?;
+            if !file.exists() {
+                return Err("The browser didn't save a screenshot (is the URL reachable?)".into());
+            }
+            Ok(format!("Saved screenshot: {}\nUse look_at_image on this path to see it.", file.display()))
+        }
+        "git" => {
+            let line = arg(args, "args")?;
+            let parts = split_args(line);
+            if parts.is_empty() {
+                return Err("Give git arguments, e.g. \"status\"".into());
+            }
+            let mut cmd = tokio::process::Command::new("git");
+            cmd.args(&parts).kill_on_drop(true);
+            if !workspace.trim().is_empty() && Path::new(workspace).is_dir() {
+                cmd.current_dir(workspace);
+            }
+            #[cfg(windows)]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let out = tokio::time::timeout(Duration::from_secs(180), cmd.output())
+                .await
+                .map_err(|_| "git timed out".to_string())?
+                .map_err(|e| format!("Couldn't run git (is Git for Windows installed?): {e}"))?;
+            let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.trim().is_empty() {
+                text.push_str("\n[stderr]\n");
+                text.push_str(&err);
+            }
+            Ok(truncate(format!("exit code: {}\n{}", out.status.code().unwrap_or(-1), text), MAX_OUT))
         }
         "delete_path" => {
             let path = resolve(workspace, arg(args, "path")?, restrict)?;
@@ -550,5 +702,14 @@ mod map_tests {
         assert!(m.contains("export function getUser"));
         assert!(m.contains("def main"));
         assert!(m.contains("node_modules/ (skipped)"));
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    #[test]
+    fn splits_quotes() {
+        assert_eq!(super::split_args(r#"commit -m "fix the build" --quiet"#), vec!["commit", "-m", "fix the build", "--quiet"]);
+        assert_eq!(super::split_args("log -n 5"), vec!["log", "-n", "5"]);
     }
 }

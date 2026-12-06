@@ -38,5 +38,7 @@ ACC = {
  "research": '<circle cx="23.5" cy="31" r="5.6" fill="none" stroke="#60a5fa" stroke-width="2.2"/><circle cx="40.5" cy="31" r="5.6" fill="none" stroke="#60a5fa" stroke-width="2.2"/><path d="M29.1 31 h5.8" stroke="#60a5fa" stroke-width="2.2"/>',
  "code": '<path d="M7 28 a25 25 0 0 1 50 0" stroke="#c084fc" stroke-width="3" fill="none"/><rect x="3" y="25" width="7" height="13" rx="3" fill="#c084fc"/><rect x="54" y="25" width="7" height="13" rx="3" fill="#c084fc"/>',
  "build": '<path d="M17 20 C17 8 47 8 47 20 Z" fill="#2dd4bf"/><rect x="13" y="19" width="38" height="4.5" rx="2" fill="#2dd4bf"/><rect x="30" y="9" width="4" height="10" rx="1.5" fill="#1f9e8e"/>',
+ "qa": '<circle cx="49" cy="44" r="6.5" fill="rgba(163,230,53,0.18)" stroke="#a3e635" stroke-width="2.6"/><path d="M53.6 48.6 L59 54" stroke="#a3e635" stroke-width="3.4" stroke-linecap="round"/>',
+ "docs": '<path d="M6 24 L20 8 L23 11 L9 27 Z" fill="#f472b6"/><path d="M6 24 L9 27 L4.5 28.5 Z" fill="#fbe9d4"/><path d="M20 8 L23 11 L24.5 9.5 L21.5 6.5 Z" fill="#9d4b7a"/>',
  "security": '<path d="M45 40 L56 36 L58 45 C58 53 51 57 51 57 C51 57 45 53 45 45 Z" fill="#f87171" stroke="#1d1916" stroke-width="1"/>',
 }
