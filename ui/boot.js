@@ -4,6 +4,7 @@
   renderPresets();
   renderAgentPicker();
   renderAgentsView();
+  restoreStatus();
   buildTeamCards();
   await Promise.all(AGENT_ORDER.map(loadLessons));
   renderTeam();

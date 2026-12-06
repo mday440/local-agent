@@ -27,6 +27,7 @@
     <div class="engine-box">
       <div class="engine-row"><span class="dot" id="engineDot"></span><span id="engineText">Engine stopped</span></div>
       <div class="engine-model" id="engineModel"></div>
+      <div class="engine-extra" id="engineExtra"></div>
     </div>
   </aside>
 
@@ -118,32 +119,7 @@
     <section class="view" id="view-models">
       <header class="topbar"><h1>Models</h1></header>
       <div class="scroll">
-        <div class="card">
-          <h3>Run a model</h3>
-          <div class="row">
-            <label class="grow">Model
-              <select id="modelSelect"></select>
-            </label>
-            <button class="btn ghost" id="browseModel">Browse…</button>
-          </div>
-          <div class="row">
-            <label>Context size
-              <input type="number" id="ctxSize" value="16384" min="512" step="512" />
-            </label>
-            <label>GPU layers
-              <input type="number" id="gpuLayers" value="99" min="0" />
-            </label>
-            <label class="grow">Extra engine options
-              <input type="text" id="extraArgs" placeholder="e.g. --flash-attn on" />
-            </label>
-          </div>
-          <p class="hint">GPU layers 99 = everything on the graphics card. If a model is too big for your VRAM, lower it (e.g. 20) to split it with system RAM — slower, but it runs. Agents doing long coding jobs need a bigger context; if loading fails, lower the context size.</p>
-          <div class="row">
-            <button class="btn primary" id="startEngine">Start</button>
-            <button class="btn ghost" id="stopEngine">Stop</button>
-            <span class="status-text" id="engineMsg"></span>
-          </div>
-        </div>
+        <div id="engineCards" class="stack"></div>
 
         <div class="card">
           <h3>Download a model</h3>

@@ -4,24 +4,23 @@ const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
 const PRESETS = [
-  {
-    name: "Qwen3 8B (Q4_K_M)",
-    desc: "Best all-round pick for a 10 GB card. Good at tools. ~5 GB.",
-    url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
-    file: "Qwen3-8B-Q4_K_M.gguf",
-  },
-  {
-    name: "Qwen3 4B (Q4_K_M)",
-    desc: "Faster and lighter, a bit less smart. ~2.5 GB.",
-    url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
-    file: "Qwen3-4B-Q4_K_M.gguf",
-  },
-  {
-    name: "Llama 3.1 8B Instruct (Q4_K_M)",
-    desc: "Meta's 8B model. Solid general chat. ~4.9 GB.",
-    url: "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
-    file: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
-  },
+  { name: "Qwen3 8B", tag: "Main engine", desc: "Best all-round pick for a 10 GB card. Good at tools. ~5 GB.",
+    files: [{ url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", file: "Qwen3-8B-Q4_K_M.gguf" }] },
+  { name: "Qwen3 4B", tag: "Main or second", desc: "Faster and lighter, a bit less smart. ~2.5 GB.",
+    files: [{ url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", file: "Qwen3-4B-Q4_K_M.gguf" }] },
+  { name: "Qwen2.5 Coder 7B", tag: "Code agent", desc: "Trained mainly on code. Run it as the second engine and point the Code agent at it. ~4.7 GB.",
+    files: [{ url: "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf", file: "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf" }] },
+  { name: "Qwen3 0.6B (draft)", tag: "Speed boost", desc: "Tiny helper that lets the Qwen3 8B engine answer faster (set it as the draft model). ~0.6 GB.",
+    files: [{ url: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf", file: "Qwen3-0.6B-Q8_0.gguf" }] },
+  { name: "Gemma 3 4B Vision", tag: "Vision", desc: "Can look at images and screenshots. Downloads the model plus its vision file. ~3.3 GB.",
+    files: [
+      { url: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf", file: "gemma-3-4b-it-Q4_K_M.gguf" },
+      { url: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/mmproj-model-f16.gguf", file: "mmproj-gemma-3-4b-it-f16.gguf" },
+    ] },
+  { name: "Nomic Embed v1.5", tag: "Memory engine", desc: "Small model that lets agents search their memory by meaning. ~0.15 GB.",
+    files: [{ url: "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf", file: "nomic-embed-text-v1.5.Q8_0.gguf" }] },
+  { name: "Llama 3.1 8B Instruct", tag: "Main engine", desc: "Meta's 8B model. Solid general chat. ~4.9 GB.",
+    files: [{ url: "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", file: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf" }] },
 ];
 
 const store = {
@@ -52,10 +51,27 @@ const settings = Object.assign(
     autoCheckpoint: true,
     webGuard: true,
     streaming: true,
-    agents: {}, // per-agent overrides: { prompt, url, apiKey, model, temperature, maxSteps, ctx }
+    agents: {}, // per-agent overrides: { prompt, engine, url, apiKey, model, temperature, maxSteps, ctx, learn }
+    engines: {},
   },
   store.get("settings", {})
 );
+// Three engines: main (chat), second (another chat / coding / vision model), embed (memory search).
+const ENGINES = {
+  main: { title: "Main engine", port: 8089, desc: "The model every agent uses unless you point it elsewhere." },
+  second: { title: "Second engine (optional)", port: 8091, desc: "Run a second model at the same time, e.g. a coding model for the Code agent or a vision model. Both must fit in your GPU memory together (smaller models or fewer GPU layers)." },
+  embed: { title: "Memory engine (optional)", port: 8090, desc: "A small embedding model so agents find past lessons by meaning, not just matching words." },
+};
+for (const k of Object.keys(ENGINES)) {
+  settings.engines[k] = Object.assign(
+    k === "main"
+      ? { model: settings.lastModel || "", ctx: settings.ctx || 16384, gpuLayers: settings.gpuLayers ?? 99, extraArgs: settings.extraArgs || "", slots: 1, draft: "", mmproj: "" }
+      : k === "second"
+      ? { model: "", ctx: 8192, gpuLayers: 99, extraArgs: "", slots: 1, draft: "", mmproj: "" }
+      : { model: "", ctx: 2048, gpuLayers: 99, extraArgs: "" },
+    settings.engines[k] || {}
+  );
+}
 const saveSettings = () => store.set("settings", settings);
 
 // Effective config for an agent = defaults + user overrides.
@@ -71,8 +87,10 @@ function agentCfg(id) {
     temperature: o.temperature ?? d.temperature,
     maxSteps: o.maxSteps || d.maxSteps,
     endpoint: o.url ? { url: o.url, apiKey: o.apiKey || "", model: o.model || "" } : null,
+    engine: o.url ? null : o.engine === "second" ? "second" : "main",
+    port: o.url ? null : ENGINES[o.engine === "second" ? "second" : "main"].port,
     learn: o.learn ?? true,
-    ctx: o.url ? o.ctx || 32768 : settings.ctx,
+    ctx: o.url ? o.ctx || 32768 : settings.engines[o.engine === "second" ? "second" : "main"].ctx,
   };
 }
 
@@ -146,8 +164,17 @@ const TOOL_SCHEMAS = {
   },
   save_lesson: {
     description:
-      "Save a short, reusable lesson to your long-term memory (e.g. a fix that worked, a gotcha, a user preference). It will be shown to you on future tasks.",
-    parameters: { type: "object", properties: { lesson: { type: "string" } }, required: ["lesson"] },
+      "Save a short, reusable lesson to long-term memory (e.g. a fix that worked, a gotcha, a user preference). scope \"me\" (default) is your own memory; \"team\" shares it with every agent (use for facts about the user's PC, projects and preferences).",
+    parameters: {
+      type: "object",
+      properties: { lesson: { type: "string" }, scope: { type: "string", enum: ["me", "team"] } },
+      required: ["lesson"],
+    },
+  },
+  project_map: {
+    description:
+      "Get a map of a project folder: its files and folders plus the main functions/classes in each code file (with line numbers). Use it before exploring a codebase file by file.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Folder (default: workspace)" } } },
   },
   recall: {
     description: "Search your memory (lessons and past tasks) for anything related to the query.",
@@ -216,72 +243,131 @@ function splitThinking(content) {
   return { thinking: thinking.trim(), clean: clean.trim() };
 }
 
-// ---------- engine ----------
-let engineReady = false;
+// ---------- engines ----------
+const engineState = { main: {}, second: {}, embed: {} };
+let engineReady = false; // main engine (kept for older code paths)
 async function pollEngine() {
-  try {
-    const s = await invoke("server_status");
-    engineReady = s.ready;
-    $("engineDot").className = "dot " + (s.ready ? "ready" : s.running ? "loading" : s.exit_code != null ? "error" : "");
-    $("engineText").textContent = s.ready
-      ? "Engine ready"
-      : s.running
-      ? "Loading model…"
-      : s.exit_code != null
-      ? "Engine crashed (see Logs)"
-      : "Engine stopped";
-    $("engineModel").textContent = s.model ? baseName(s.model) + (lastTps ? ` · ${lastTps.toFixed(0)} tok/s` : "") : "";
-  } catch (e) {
-    console.error(e);
+  for (const k of Object.keys(ENGINES)) {
+    try {
+      engineState[k] = await invoke("server_status", { engine: k });
+    } catch (e) {
+      engineState[k] = {};
+    }
+  }
+  engineReady = !!engineState.main.ready;
+  const s = engineState.main;
+  $("engineDot").className = "dot " + (s.ready ? "ready" : s.running ? "loading" : s.exit_code != null ? "error" : "");
+  $("engineText").textContent = s.ready ? "Engine ready" : s.running ? "Loading model…" : s.exit_code != null ? "Engine crashed (see Logs)" : "Engine stopped";
+  $("engineModel").textContent = s.model ? baseName(s.model) + (lastTps ? ` · ${lastTps.toFixed(0)} tok/s` : "") : "";
+  $("engineExtra").innerHTML = ["second", "embed"]
+    .filter((k) => engineState[k].running || engineState[k].exit_code != null)
+    .map((k) => {
+      const e = engineState[k];
+      const cls = e.ready ? "ready" : e.running ? "loading" : "error";
+      return `<div class="engine-row small"><span class="dot ${cls}"></span>${k === "embed" ? "Memory" : "Second"}: ${escapeHtml(baseName(e.model || ""))}</div>`;
+    })
+    .join("");
+  for (const k of Object.keys(ENGINES)) {
+    const st = document.querySelector(`#eng-${k} [data-f="status"]`);
+    if (!st) continue;
+    const e = engineState[k];
+    st.innerHTML = `<span class="dot ${e.ready ? "ready" : e.running ? "loading" : e.exit_code != null ? "error" : ""}"></span> ` +
+      (e.ready ? `Running ${escapeHtml(baseName(e.model))}` : e.running ? "Loading onto the GPU…" : e.exit_code != null ? "Stopped unexpectedly. Check Logs (often: not enough GPU memory)." : "Stopped");
   }
 }
 setInterval(pollEngine, 2000);
+const engineOk = (engine) => !!engineState[engine]?.ready;
 
-$("startEngine").addEventListener("click", async () => {
-  const model = $("modelSelect").value;
-  if (!model) return ($("engineMsg").textContent = "Download or pick a model first.");
-  settings.ctx = parseInt($("ctxSize").value) || 16384;
-  settings.gpuLayers = parseInt($("gpuLayers").value);
-  if (Number.isNaN(settings.gpuLayers)) settings.gpuLayers = 99;
-  settings.extraArgs = $("extraArgs").value.trim();
-  settings.lastModel = model;
-  saveSettings();
-  $("engineMsg").textContent = "Starting…";
-  try {
-    await invoke("start_server", {
-      modelPath: model,
-      ctx: settings.ctx,
-      gpuLayers: settings.gpuLayers,
-      extraArgs: settings.extraArgs || null,
-    });
-    $("engineMsg").textContent = "Loading the model onto your GPU. The dot turns green when it's ready.";
-  } catch (e) {
-    $("engineMsg").textContent = String(e);
+let installedModels = [];
+function renderEngineCards() {
+  const box = $("engineCards");
+  box.innerHTML = "";
+  const opts = (sel, allowNone, filter) => {
+    const list = installedModels.filter((m) => !filter || filter(m)).map((m) => m.path);
+    if (sel && !list.includes(sel)) list.push(sel);
+    return (allowNone ? ['<option value="">(none)</option>'] : !list.length ? ['<option value="">No models yet — download one below</option>'] : !sel ? ['<option value="" selected>Choose a model…</option>'] : [])
+      .concat(list.map((p) => `<option value="${escapeHtml(p)}" ${p === sel ? "selected" : ""}>${escapeHtml(baseName(p))}</option>`))
+      .join("");
+  };
+  const isProj = (m) => /mmproj/i.test(m.name);
+  for (const [k, info] of Object.entries(ENGINES)) {
+    const c = settings.engines[k];
+    const card = document.createElement("div");
+    card.className = "card";
+    card.id = "eng-" + k;
+    card.innerHTML = `
+      <h3>${info.title}</h3>
+      <p class="hint">${info.desc}</p>
+      <div class="row">
+        <label class="grow">Model <select data-k="model">${opts(c.model, false, (m) => !isProj(m))}</select></label>
+        <button class="btn ghost" data-a="browse">Browse…</button>
+      </div>
+      <div class="row">
+        <label>Context size <input type="number" data-k="ctx" min="512" step="512" value="${c.ctx}" /></label>
+        <label>GPU layers <input type="number" data-k="gpuLayers" min="0" value="${c.gpuLayers}" /></label>
+        ${k !== "embed" ? `<label>Parallel slots <input type="number" data-k="slots" min="1" max="4" value="${c.slots || 1}" title="Lets several agents use this engine at once. Each slot needs its own context memory." /></label>` : ""}
+        <label class="grow">Extra engine options <input type="text" data-k="extraArgs" value="${escapeHtml(c.extraArgs || "")}" placeholder="e.g. --flash-attn on" /></label>
+      </div>
+      ${k !== "embed" ? `<div class="row">
+        ${k === "main" ? `<label class="grow">Draft model (speed boost) <select data-k="draft">${opts(c.draft, true, (m) => !isProj(m))}</select></label>` : ""}
+        <label class="grow">Vision file (mmproj) <select data-k="mmproj">${opts(c.mmproj, true, isProj)}</select></label>
+      </div>` : ""}
+      <div class="row">
+        <button class="btn primary" data-a="start">Start</button>
+        <button class="btn ghost" data-a="stop">Stop</button>
+        <span class="status-text" data-f="status"></span>
+        <span class="status-text" data-f="msg"></span>
+      </div>`;
+    const save = () => {
+      card.querySelectorAll("[data-k]").forEach((el) => {
+        const v = el.value;
+        c[el.dataset.k] = el.type === "number" ? (v === "" ? null : Number(v)) : v;
+      });
+      if (k === "main") settings.lastModel = c.model;
+      saveSettings();
+    };
+    card.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", save));
+    card.querySelector('[data-a="browse"]').onclick = async () => {
+      const p = await invoke("pick_gguf");
+      if (!p) return;
+      c.model = p;
+      saveSettings();
+      renderEngineCards();
+    };
+    card.querySelector('[data-a="start"]').onclick = async () => {
+      save();
+      const msg = card.querySelector('[data-f="msg"]');
+      if (!c.model) return (msg.textContent = "Download or pick a model first.");
+      msg.textContent = "Starting…";
+      try {
+        await invoke("start_server", {
+          engine: k,
+          modelPath: c.model,
+          ctx: c.ctx || 4096,
+          gpuLayers: c.gpuLayers ?? 99,
+          extraArgs: c.extraArgs || null,
+          opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed" },
+        });
+        msg.textContent = "";
+      } catch (e) {
+        msg.textContent = String(e);
+      }
+      pollEngine();
+    };
+    card.querySelector('[data-a="stop"]').onclick = async () => {
+      await invoke("stop_server", { engine: k });
+      pollEngine();
+    };
+    box.appendChild(card);
   }
   pollEngine();
-});
-$("stopEngine").addEventListener("click", async () => {
-  await invoke("stop_server");
-  $("engineMsg").textContent = "Stopped.";
-  pollEngine();
-});
+}
 
 // ---------- models ----------
 async function refreshModels() {
   const models = await invoke("list_models");
-  const sel = $("modelSelect");
-  const keep = sel.value || settings.lastModel;
-  sel.innerHTML = "";
-  const paths = models.map((m) => m.path);
-  if (settings.lastModel && !paths.includes(settings.lastModel)) paths.push(settings.lastModel);
-  if (!paths.length) sel.innerHTML = '<option value="">No models yet — download one below</option>';
-  for (const p of paths) {
-    const o = document.createElement("option");
-    o.value = p;
-    o.textContent = baseName(p);
-    sel.appendChild(o);
-  }
-  if (keep && paths.includes(keep)) sel.value = keep;
+  installedModels = models;
+  renderEngineCards();
 
   const box = $("installed");
   box.innerHTML = models.length ? "" : '<p class="hint">Nothing downloaded yet.</p>';
@@ -307,11 +393,16 @@ function renderPresets() {
   for (const p of PRESETS) {
     const el = document.createElement("div");
     el.className = "preset";
-    el.innerHTML = `<div class="preset-name">${escapeHtml(p.name)}</div><div class="preset-desc">${escapeHtml(p.desc)}</div>`;
+    el.innerHTML = `<div class="preset-name">${escapeHtml(p.name)} <span class="tag">${escapeHtml(p.tag)}</span></div><div class="preset-desc">${escapeHtml(p.desc)}</div>`;
     const b = document.createElement("button");
     b.className = "btn small";
     b.textContent = "Download";
-    b.onclick = () => startDownload(p.url, p.file);
+    b.onclick = async () => {
+      for (const f of p.files) {
+        if (installedModels.some((m) => m.name === f.file)) continue;
+        if (!(await startDownload(f.url, f.file))) break;
+      }
+    };
     el.appendChild(b);
     box.appendChild(el);
   }
@@ -319,7 +410,8 @@ function renderPresets() {
 
 let downloading = false;
 async function startDownload(url, file) {
-  if (downloading) return;
+  if (downloading) return false;
+  let ok = false;
   downloading = true;
   $("dlBox").classList.remove("hidden");
   $("dlName").textContent = file;
@@ -328,13 +420,17 @@ async function startDownload(url, file) {
   try {
     const path = await invoke("download_model", { url, filename: file });
     $("dlPct").textContent = "done";
-    settings.lastModel = path;
-    saveSettings();
+    if (!settings.engines.main.model && !/mmproj|embed|0\.6B/i.test(file)) {
+      settings.engines.main.model = path;
+      saveSettings();
+    }
+    ok = true;
   } catch (e) {
     $("dlPct").textContent = String(e);
   }
   downloading = false;
-  refreshModels();
+  await refreshModels();
+  return ok;
 }
 listen("download-progress", (ev) => {
   const p = ev.payload;
@@ -355,13 +451,6 @@ $("customDownload").addEventListener("click", () => {
   if (!file.toLowerCase().endsWith(".gguf")) file += ".gguf";
   startDownload(url, file);
 });
-$("browseModel").addEventListener("click", async () => {
-  const p = await invoke("pick_gguf");
-  if (!p) return;
-  settings.lastModel = p;
-  saveSettings();
-  refreshModels();
-});
 $("openModels").addEventListener("click", async () => {
   const info = await invoke("app_info");
   invoke("open_folder", { path: info.modelsDir });
@@ -373,9 +462,6 @@ function loadSettingsView() {
   $("restrict").checked = settings.restrict;
   $("approval").value = settings.approval;
   $("toolsOn").checked = settings.toolsOn;
-  $("ctxSize").value = settings.ctx;
-  $("gpuLayers").value = settings.gpuLayers;
-  $("extraArgs").value = settings.extraArgs;
   $("autoCheckpoint").checked = settings.autoCheckpoint;
   $("webGuard").checked = settings.webGuard;
   $("streaming").checked = settings.streaming;
@@ -400,6 +486,22 @@ $("toolsOn").addEventListener("change", (e) => { settings.toolsOn = e.target.che
 function renderAgentsView() {
   const box = $("agentCards");
   box.innerHTML = "";
+  const team = document.createElement("div");
+  team.className = "card";
+  team.innerHTML = `
+    <h3>Team memory <span class="hint inline">— shared knowledge every agent sees</span></h3>
+    <p class="hint">Agents add to this with save_lesson (scope "team"). Good for facts about your PC, your projects and how you like things done.</p>
+    <textarea rows="6" data-f="lessons" placeholder="Nothing yet."></textarea>
+    <div class="row"><button class="btn small" data-a="save">Save</button><button class="btn ghost small" data-a="open">Open folder</button><span class="status-text" data-f="msg"></span></div>`;
+  loadLessons("team").then((t) => (team.querySelector('[data-f="lessons"]').value = t));
+  team.querySelector('[data-a="save"]').onclick = async () => {
+    const t = team.querySelector('[data-f="lessons"]').value;
+    await invoke("agent_write", { agent: "team", name: "lessons.md", content: t });
+    lessonCounts.team = countLessons(t);
+    team.querySelector('[data-f="msg"]').textContent = "Saved.";
+  };
+  team.querySelector('[data-a="open"]').onclick = async () => invoke("open_folder", { path: await invoke("agent_dir", { agent: "team" }) });
+  box.appendChild(team);
   for (const id of AGENT_ORDER) {
     const d = AGENT_DEFS[id];
     const o = settings.agents[id] || {};
@@ -412,7 +514,8 @@ function renderAgentsView() {
       <div class="row">
         <label>Model
           <select data-k="source">
-            <option value="local">Built-in engine (Models tab)</option>
+            <option value="local">Main engine</option>
+            <option value="second">Second engine</option>
             <option value="remote">Other server (OpenAI-compatible)</option>
           </select>
         </label>
@@ -443,7 +546,7 @@ function renderAgentsView() {
       </div>`;
     const q = (k) => card.querySelector(`[data-k="${k}"]`);
     const remoteRow = card.querySelector(".remote");
-    q("source").value = o.url ? "remote" : "local";
+    q("source").value = o.url ? "remote" : o.engine === "second" ? "second" : "local";
     remoteRow.classList.toggle("hidden", !o.url);
     q("temperature").value = o.temperature ?? d.temperature;
     q("maxSteps").value = o.maxSteps || d.maxSteps;
@@ -485,6 +588,7 @@ function renderAgentsView() {
         temperature: parseFloat(q("temperature").value),
         maxSteps: parseInt(q("maxSteps").value) || d.maxSteps,
         url: remote ? q("url").value.trim() : "",
+        engine: q("source").value === "second" ? "second" : "main",
         model: q("model").value.trim(),
         apiKey: q("apiKey").value.trim(),
         ctx: parseInt(q("ctx").value) || 32768,
@@ -620,6 +724,7 @@ async function consolidateLessons(id) {
   const text = await loadLessons(id);
   const resp = await invoke("chat", {
     endpoint: cfg.endpoint,
+    port: cfg.port,
     body: {
       temperature: 0.1,
       messages: [
@@ -641,17 +746,46 @@ async function consolidateLessons(id) {
     logEvent(id, "learn", `Tidied memory down to ${kept.length} lessons`);
   }
 }
+const vecCache = new Map(); // text -> embedding
+async function embedTexts(texts, kind) {
+  const prefix = kind === "query" ? "search_query: " : "search_document: ";
+  const missing = [...new Set(texts.filter((t) => !vecCache.has(prefix + t)))];
+  for (let i = 0; i < missing.length; i += 32) {
+    const batch = missing.slice(i, i + 32);
+    const vecs = await invoke("embed", { texts: batch.map((t) => prefix + t.slice(0, 2000)) });
+    batch.forEach((t, j) => vecCache.set(prefix + t, vecs[j]));
+  }
+  return texts.map((t) => vecCache.get(prefix + t));
+}
+function cosine(a, b) {
+  let d = 0, na = 0, nb = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) { d += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return d / (Math.sqrt(na * nb) || 1);
+}
 async function recall(id, query) {
   const words = String(query).toLowerCase().split(/\W+/).filter((w) => w.length > 2);
-  const lessons = (await loadLessons(id)).split("\n").filter((l) => l.startsWith("- "));
+  const lessons = (await loadLessons(id)).split("\n").filter((l) => l.startsWith("- "))
+    .concat((await loadLessons("team")).split("\n").filter((l) => l.startsWith("- ")).map((l) => "(team) " + l));
   let runs = [];
   try {
     runs = (await invoke("agent_read", { agent: id, name: "runs.jsonl" }))
       .split("\n").filter(Boolean).slice(-300)
       .map((l) => { try { const r = JSON.parse(l); return `Past task (${r.at?.slice(0, 10)}, ${r.outcome}): ${r.task} -> ${r.summary}`; } catch { return ""; } });
   } catch {}
+  const docs = [...lessons, ...runs].filter(Boolean);
+  if (engineOk("embed") && docs.length) {
+    try {
+      const [q] = await embedTexts([String(query)], "query");
+      const vecs = await embedTexts(docs, "doc");
+      const hits = docs.map((t, i) => [cosine(q, vecs[i]), t]).sort((a, b) => b[0] - a[0]).filter(([s]) => s > 0.45).slice(0, 10);
+      if (hits.length) return hits.map(([, t]) => t).join("\n");
+      return "Nothing in memory is closely related to that.";
+    } catch (e) {
+      console.warn("semantic recall failed, using keywords", e);
+    }
+  }
   const score = (t) => words.reduce((n, w) => n + (t.toLowerCase().includes(w) ? 1 : 0), 0);
-  const hits = [...lessons, ...runs].map((t) => [score(t), t]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]).slice(0, 10);
+  const hits = docs.map((t) => [score(t), t]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]).slice(0, 10);
   return hits.length ? hits.map(([, t]) => t).join("\n") : "Nothing in memory matches that.";
 }
 
@@ -660,7 +794,7 @@ async function reflect(id, rec, feedback) {
   const cfg = agentCfg(id);
   if (!cfg.learn && !feedback) return;
   if (!feedback && rec.steps < 3 && !rec.errors.length) return; // nothing worth reviewing
-  if (!cfg.endpoint && !engineReady) return;
+  if (!cfg.endpoint && !engineOk(cfg.engine)) return;
   const prevState = status[id].state;
   setStatus(id, { state: "reflecting", detail: feedback ? "Learning from your feedback" : "Reviewing its own work" });
   try {
@@ -675,6 +809,7 @@ async function reflect(id, rec, feedback) {
     ].join("\n").slice(0, 7000);
     const resp = await invoke("chat", {
       endpoint: cfg.endpoint,
+      port: cfg.port,
       body: {
         temperature: 0.2,
         messages: [
@@ -716,7 +851,7 @@ async function logRun(id, rec) {
 // ---------- live status ----------
 const STATE_LABEL = {
   idle: "Napping", thinking: "Thinking", tool: "Working", approval: "Needs you",
-  delegating: "Coordinating", reflecting: "Learning", done: "Done", error: "Error", stopped: "Stopped",
+  delegating: "Coordinating", reflecting: "Learning", done: "Done", error: "Error", stopped: "Stopped", interrupted: "Interrupted",
 };
 const BUSY_STATES = ["thinking", "tool", "approval", "delegating", "reflecting"];
 const status = {};
@@ -725,6 +860,35 @@ for (const id of AGENT_ORDER) status[id] = { state: "idle", task: "", detail: ""
 function setStatus(id, patch) {
   Object.assign(status[id], patch);
   scheduleTeamRender();
+  persistStatus();
+}
+let persistTimer = 0;
+function persistStatus() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    const out = {};
+    for (const id of AGENT_ORDER) out[id] = { ...status[id], events: status[id].events.slice(-20), running: running.has(id) };
+    store.set("status", out);
+  }, 400);
+}
+function restoreStatus() {
+  const saved = store.get("status", {});
+  for (const id of AGENT_ORDER) {
+    const s = saved[id];
+    if (!s) continue;
+    const wasBusy = s.running || BUSY_STATES.includes(s.state);
+    Object.assign(status[id], s, wasBusy ? { state: "interrupted", detail: "Interrupted when Shiba10G closed", endedAt: Date.now() } : {});
+    delete status[id].running;
+  }
+}
+function resumeRun(id) {
+  const s = status[id];
+  if (running.has(id) || s.state !== "interrupted") return;
+  startRun(
+    id,
+    `Resume your previous task, which was interrupted when the app closed: "${s.task}". ` +
+      "First check what is already done (look at the workspace and your earlier messages), then finish the rest. Don't redo finished work."
+  );
 }
 function logEvent(id, kind, text) {
   const ev = status[id].events;
@@ -765,6 +929,7 @@ function buildTeamCards() {
       <div class="den-actions">
         <input type="text" placeholder="${id === "lead" ? "Describe a mission for the team…" : "Give " + escapeHtml(d.name) + " a task…"}" data-f="input" aria-label="Task for ${escapeHtml(d.name)}" />
         <button class="btn small primary" data-f="go">Go</button>
+        <button class="btn small primary hidden" data-f="resume">Resume</button>
         <button class="btn small ghost" data-f="stop">Stop</button>
         <button class="btn small ghost" data-f="open">Chat</button>
       </div>
@@ -804,6 +969,7 @@ function buildTeamCards() {
     f("go").onclick = go;
     f("input").addEventListener("keydown", (e) => e.key === "Enter" && go());
     f("stop").onclick = () => stopRun(id);
+    f("resume").onclick = () => resumeRun(id);
     f("open").onclick = () => {
       settings.currentAgent = id;
       saveSettings();
@@ -823,6 +989,7 @@ function bubbleText(id) {
   if (s.state === "reflecting") return "Looking back at that task to learn from it…";
   if (BUSY_STATES.includes(s.state)) return s.detail || "On it…";
   if (s.state === "error") return `Hit a problem: ${s.detail}`;
+  if (s.state === "interrupted") return `I was interrupted when the app closed, in the middle of: "${firstLine(s.task, 120)}". Press Resume to pick up where I left off.`;
   if (s.say) return (s.state === "done" ? "Finished: " : "") + firstLine(s.say, 180);
   return id === "lead" ? "Give me a mission and I'll put the team on it." : "Napping. Give me a task, or the Lead will.";
 }
@@ -844,8 +1011,9 @@ function renderTeam() {
       pup.dataset.sleeping = sleep;
       pup.innerHTML = shibaSvg(id, !isBusy);
     }
-    f("badge").className = "badge " + (isBusy ? s.state : s.state === "error" ? "error" : s.state === "done" ? "done" : "idle");
-    f("badge").textContent = isBusy || ["done", "error", "stopped"].includes(s.state) ? STATE_LABEL[s.state] : "Napping";
+    f("badge").className = "badge " + (isBusy ? s.state : ["error", "done", "interrupted"].includes(s.state) ? s.state : "idle");
+    f("badge").textContent = isBusy || ["done", "error", "stopped", "interrupted"].includes(s.state) ? STATE_LABEL[s.state] : "Napping";
+    f("resume").classList.toggle("hidden", s.state !== "interrupted" || running.has(id));
     f("bubble").textContent = bubbleText(id);
     const lessons = lessonCounts[id] || 0;
     f("lessons").textContent = lessons ? `${lessons} lesson${lessons > 1 ? "s" : ""} learned` : "";
@@ -1007,11 +1175,13 @@ const saveHistories = () => {
   store.set("histories", histories);
 };
 
-function systemPrompt(cfg, lessons) {
+function systemPrompt(cfg, lessons, extra = {}) {
   const learned = lessons.trim()
     ? `\n\nLessons you have learned from past tasks (follow them):\n${lessons.trim().slice(-4000)}`
     : "";
-  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC.\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}${learned}`;
+  const team = extra.team?.trim() ? `\n\nTeam memory (shared by all agents):\n${extra.team.trim().slice(-2500)}` : "";
+  const map = extra.map ? `\n\nProject map of the workspace (taken at the start of this task; may change as you work):\n${extra.map}` : "";
+  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC.\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}${learned}${team}${map}`;
 }
 
 const CHANGES = new Set(["write_file", "edit_file", "delete_path"]);
@@ -1028,12 +1198,16 @@ async function runAgent(agentId, history, view, depth, task) {
   const root = view.root;
   stopFlags[agentId] = false;
   const stopped = () => stopFlags[root] || stopFlags[agentId];
-  if (!cfg.endpoint && !engineReady)
-    throw new Error("The engine isn't ready. Start a model on the Models tab (or give this agent its own server on the Agents tab).");
+  if (!cfg.endpoint && !engineOk(cfg.engine))
+    throw new Error(`The ${cfg.engine === "second" ? "second" : "main"} engine isn't ready. Start it on the Models tab (or change ${cfg.name}'s model on the Agents tab).`);
   running.add(agentId);
   setStatus(agentId, { state: "thinking", task, detail: "Reading the task…", step: 0, maxSteps: cfg.maxSteps, startedAt: Date.now(), endedAt: 0, ...(agentId === "lead" ? { trail: [] } : {}) });
   logEvent(agentId, "start", depth ? `Task from Lead: ${task}` : `Task: ${task}`);
   const lessons = await loadLessons(agentId);
+  const extra = { team: await loadLessons("team") };
+  if (["code", "build", "security", "qa", "docs"].includes(agentId) && settings.workspace) {
+    extra.map = await invoke("project_map", { workspace: settings.workspace, path: null, maxChars: 3500, restrict: false }).catch(() => "");
+  }
   const rec = { task, steps: 0, errors: [], tools: [], final: "", outcome: "done" };
   const callCounts = {};
   let blocked = 0;
@@ -1052,7 +1226,7 @@ async function runAgent(agentId, history, view, depth, task) {
       }
       setStatus(agentId, { state: "thinking", step, detail: "Thinking…" });
       setTyping(root, `${cfg.name} is thinking…`);
-      const messages = fitContext([{ role: "system", content: systemPrompt(cfg, lessons) }, ...history], cfg.ctx, 2500);
+      const messages = fitContext([{ role: "system", content: systemPrompt(cfg, lessons, extra) }, ...history], cfg.ctx, 2500);
       const body = { messages, temperature: cfg.temperature };
       if (settings.toolsOn) body.tools = toolsFor(cfg).filter((t) => depth === 0 || t.function.name !== "delegate");
       const resp = await chatLive(cfg, body, view, agentId);
@@ -1088,6 +1262,34 @@ async function runAgent(agentId, history, view, depth, task) {
         return lastText;
       }
 
+      // Several independent handoffs in one reply run at the same time.
+      const pre = {};
+      const delegates = msg.tool_calls.filter((tc) => tc.function?.name === "delegate");
+      if (delegates.length > 1) {
+        const jobs = [];
+        const claimed = new Set();
+        for (const tc of delegates) {
+          let args = {};
+          try { args = JSON.parse(tc.function.arguments || "{}"); } catch {}
+          const target = AGENT_DEFS[args.agent] && args.agent !== "lead" ? args.agent : null;
+          if (!target || !args.task || running.has(target) || claimed.has(target)) continue;
+          claimed.add(target);
+          status[agentId].trail.push(target);
+          logEvent(agentId, "tool", `→ ${AGENT_DEFS[target].name}: ${args.task}`);
+          const sub = showDelegation(view, target, args.task);
+          jobs.push(
+            runAgent(target, [{ role: "user", content: args.task }], sub, depth + 1, args.task)
+              .then((r) => (pre[tc.id] = `${AGENT_DEFS[target].name} agent report:\n${r || "(no report)"}`))
+              .catch((e) => (pre[tc.id] = `ERROR from ${target} agent: ${e}`))
+          );
+        }
+        if (jobs.length) {
+          setStatus(agentId, { state: "delegating", detail: `${jobs.length} agents working at once` });
+          await Promise.all(jobs);
+          logEvent(agentId, "result", `${jobs.length} agents reported back`);
+        }
+      }
+
       for (const tc of msg.tool_calls) {
         const name = tc.function?.name;
         let args = {};
@@ -1104,14 +1306,17 @@ async function runAgent(agentId, history, view, depth, task) {
           showTool(view, name, args, result, false);
           blocked++;
         } else if (name === "save_lesson") {
-          const saved = await addLessons(agentId, [String(args.lesson || "")], "");
-          result = saved.length ? "Saved to your lessons." : "Already known (not saved again).";
+          const where = args.scope === "team" ? "team" : agentId;
+          const saved = await addLessons(where, [String(args.lesson || "")], where === "team" ? AGENT_DEFS[agentId].name : "");
+          result = saved.length ? (where === "team" ? "Saved to team memory." : "Saved to your lessons.") : "Already known (not saved again).";
           if (saved.length) logEvent(agentId, "learn", `Learned: ${saved[0]}`);
           showTool(view, name, args, result, false);
         } else if (name === "recall") {
           result = await recall(agentId, args.query || "");
           logEvent(agentId, "tool", `recall ${args.query || ""}`);
           showTool(view, name, args, result, false);
+        } else if (pre[tc.id]) {
+          result = pre[tc.id];
         } else if (name === "delegate") {
           const target = AGENT_DEFS[args.agent] && args.agent !== "lead" ? args.agent : null;
           if (!target || !args.task) {

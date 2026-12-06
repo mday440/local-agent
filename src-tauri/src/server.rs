@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -14,10 +15,27 @@ use tauri::{AppHandle, Manager, State};
 
 pub const PORT: u16 = 8089;
 
+/// Up to three engines run side by side: "main" (chat), "second" (another chat or
+/// vision model) and "embed" (embeddings for smarter memory).
 #[derive(Default)]
 pub struct ServerState {
-    child: Mutex<Option<Child>>,
-    model: Mutex<Option<String>>,
+    engines: Mutex<HashMap<String, (Child, String)>>,
+}
+
+pub fn engine_port(engine: &str) -> u16 {
+    match engine {
+        "second" => 8091,
+        "embed" => 8090,
+        _ => PORT,
+    }
+}
+
+fn engine_name(e: Option<String>) -> String {
+    match e.as_deref() {
+        Some("second") => "second".into(),
+        Some("embed") => "embed".into(),
+        _ => "main".into(),
+    }
 }
 
 fn exe_name() -> &'static str {
@@ -37,58 +55,89 @@ pub fn find_server(app: &AppHandle) -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
-fn log_path(app: &AppHandle) -> PathBuf {
-    crate::data_dir(app).join("server.log")
+fn log_path(app: &AppHandle, engine: &str) -> PathBuf {
+    let name = if engine == "main" { "server.log".to_string() } else { format!("server-{engine}.log") };
+    crate::data_dir(app).join(name)
 }
 
-fn base_url() -> String {
-    format!("http://127.0.0.1:{PORT}")
-}
-
-fn stop_inner(state: &ServerState) {
-    if let Some(mut child) = state.child.lock().unwrap().take() {
+fn stop_inner(state: &ServerState, engine: &str) {
+    if let Some((mut child, _)) = state.engines.lock().unwrap().remove(engine) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    *state.model.lock().unwrap() = None;
 }
 
 pub fn shutdown(app: &AppHandle) {
-    stop_inner(&app.state::<ServerState>());
+    let state = app.state::<ServerState>();
+    let names: Vec<String> = state.engines.lock().unwrap().keys().cloned().collect();
+    for n in names {
+        stop_inner(&state, &n);
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct EngineOpts {
+    #[serde(default)]
+    mmproj: Option<String>,
+    #[serde(default)]
+    draft: Option<String>,
+    #[serde(default)]
+    slots: Option<u32>,
+    #[serde(default)]
+    embedding: Option<bool>,
 }
 
 #[tauri::command]
 pub fn start_server(
     app: AppHandle,
     state: State<'_, ServerState>,
+    engine: Option<String>,
     model_path: String,
     ctx: u32,
     gpu_layers: i32,
     extra_args: Option<String>,
+    opts: Option<EngineOpts>,
 ) -> Result<String, String> {
-    stop_inner(&state);
+    let engine = engine_name(engine);
+    let opts = opts.unwrap_or_default();
+    stop_inner(&state, &engine);
 
     let exe = find_server(&app).ok_or(
         "The llama.cpp engine (llama-server) wasn't found in the app folder. \
          Reinstall from the installer built on GitHub.",
     )?;
-    if !std::path::Path::new(&model_path).exists() {
-        return Err(format!("Model file not found: {model_path}"));
+    for p in [Some(&model_path), opts.mmproj.as_ref(), opts.draft.as_ref()].into_iter().flatten() {
+        if !std::path::Path::new(p).exists() {
+            return Err(format!("File not found: {p}"));
+        }
     }
+    let port = engine_port(&engine);
+    let slots = opts.slots.unwrap_or(1).clamp(1, 8);
+    let embedding = opts.embedding.unwrap_or(engine == "embed");
 
-    let log = File::create(log_path(&app)).map_err(|e| e.to_string())?;
+    let log = File::create(log_path(&app, &engine)).map_err(|e| e.to_string())?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
 
     let mut cmd = Command::new(&exe);
     cmd.arg("-m")
         .arg(&model_path)
         .args(["--host", "127.0.0.1"])
-        .args(["--port", &PORT.to_string()])
-        .args(["-c", &ctx.to_string()])
+        .args(["--port", &port.to_string()])
+        // Each parallel slot gets the full context size.
+        .args(["-c", &(ctx * slots).to_string()])
         .args(["-ngl", &gpu_layers.to_string()])
-        .arg("--jinja")
-        // One request at a time with the full context (agents take turns on the GPU).
-        .args(["-np", "1"]);
+        .args(["-np", &slots.to_string()]);
+    if embedding {
+        cmd.arg("--embedding");
+    } else {
+        cmd.arg("--jinja");
+    }
+    if let Some(m) = &opts.mmproj {
+        cmd.arg("--mmproj").arg(m);
+    }
+    if let Some(d) = &opts.draft {
+        cmd.arg("-md").arg(d).args(["-ngld", &gpu_layers.to_string()]);
+    }
     if let Some(extra) = extra_args {
         cmd.args(extra.split_whitespace());
     }
@@ -107,14 +156,13 @@ pub fn start_server(
     let child = cmd
         .spawn()
         .map_err(|e| format!("Couldn't start llama-server: {e}"))?;
-    *state.child.lock().unwrap() = Some(child);
-    *state.model.lock().unwrap() = Some(model_path);
-    Ok(base_url())
+    state.engines.lock().unwrap().insert(engine, (child, model_path));
+    Ok(format!("http://127.0.0.1:{port}"))
 }
 
 #[tauri::command]
-pub fn stop_server(state: State<'_, ServerState>) {
-    stop_inner(&state);
+pub fn stop_server(state: State<'_, ServerState>, engine: Option<String>) {
+    stop_inner(&state, &engine_name(engine));
 }
 
 #[derive(Serialize)]
@@ -123,30 +171,34 @@ pub struct Status {
     ready: bool,
     model: Option<String>,
     exit_code: Option<i32>,
+    port: u16,
 }
 
 #[tauri::command]
-pub async fn server_status(state: State<'_, ServerState>) -> Result<Status, String> {
-    let (running, exit_code) = {
-        let mut guard = state.child.lock().unwrap();
-        match guard.as_mut() {
-            None => (false, None),
-            Some(child) => match child.try_wait() {
-                Ok(Some(code)) => {
-                    *guard = None;
-                    (false, code.code())
+pub async fn server_status(state: State<'_, ServerState>, engine: Option<String>) -> Result<Status, String> {
+    let engine = engine_name(engine);
+    let (running, exit_code, model) = {
+        let mut map = state.engines.lock().unwrap();
+        match map.get_mut(&engine) {
+            None => (false, None, None),
+            Some((child, model)) => {
+                let model = Some(model.clone());
+                match child.try_wait() {
+                    Ok(Some(code)) => {
+                        map.remove(&engine);
+                        (false, code.code(), model)
+                    }
+                    Ok(None) => (true, None, model),
+                    Err(_) => (false, None, model),
                 }
-                Ok(None) => (true, None),
-                Err(_) => (false, None),
-            },
+            }
         }
     };
-    let model = state.model.lock().unwrap().clone();
+    let port = engine_port(&engine);
     let mut ready = false;
     if running {
-        let client = reqwest::Client::new();
-        if let Ok(resp) = client
-            .get(format!("{}/health", base_url()))
+        if let Ok(resp) = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{port}/health"))
             .timeout(Duration::from_secs(2))
             .send()
             .await
@@ -154,18 +206,13 @@ pub async fn server_status(state: State<'_, ServerState>) -> Result<Status, Stri
             ready = resp.status().is_success();
         }
     }
-    Ok(Status {
-        running,
-        ready,
-        model,
-        exit_code,
-    })
+    Ok(Status { running, ready, model: if running || exit_code.is_some() { model } else { None }, exit_code, port })
 }
 
-/// Last few KB of the engine's output, for troubleshooting.
+/// Last few KB of an engine's output, for troubleshooting.
 #[tauri::command]
-pub fn server_log(app: AppHandle) -> String {
-    let Ok(mut f) = File::open(log_path(&app)) else {
+pub fn server_log(app: AppHandle, engine: Option<String>) -> String {
+    let Ok(mut f) = File::open(log_path(&app, &engine_name(engine))) else {
         return String::new();
     };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -176,7 +223,34 @@ pub fn server_log(app: AppHandle) -> String {
     String::from_utf8_lossy(&buf).to_string()
 }
 
-/// Where an agent sends its requests. Empty URL = the built-in local engine.
+/// Embeddings from the memory engine (OpenAI format), one vector per text.
+#[tauri::command]
+pub async fn embed(texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
+    let resp = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{}/v1/embeddings", engine_port("embed")))
+        .json(&json!({ "input": texts }))
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| format!("Memory engine not reachable: {e}"))?;
+    let status = resp.status();
+    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("Memory engine error {status}: {v}"));
+    }
+    let mut out = Vec::new();
+    for d in v.get("data").and_then(|d| d.as_array()).into_iter().flatten() {
+        let vec: Vec<f32> = d
+            .get("embedding")
+            .and_then(|e| e.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect())
+            .unwrap_or_default();
+        out.push(vec);
+    }
+    Ok(out)
+}
+
+/// Where an agent sends its requests. Empty URL = a built-in engine.
 #[derive(serde::Deserialize, Default)]
 pub struct Endpoint {
     #[serde(default)]

@@ -14,7 +14,7 @@ const AGENT_DEFS = {
     color: "#f0892f",
     maxSteps: 30,
     temperature: 0.5,
-    tools: ["delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall"],
+    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall"],
     prompt: `You are the Lead agent: a senior engineering manager and architect who runs a team of specialists.
 Your team (call them with the delegate tool):
 - research: finds and verifies information on the web, compares options, writes cited notes.
@@ -25,7 +25,7 @@ Your team (call them with the delegate tool):
 How you work:
 1. Understand the goal. If something essential is truly ambiguous, ask the user one short question; otherwise make sensible choices and state them.
 2. Break the work into stages. Typical app flow: research (if needed) -> code (plan + implement) -> build (compile, test, package) -> security (audit) -> code/build again to fix findings.
-3. Delegate one clear, self-contained task at a time. Specialists do NOT see this conversation: include every requirement, file path, constraint and what "done" means in the task text.
+3. Delegate clear, self-contained tasks. When two tasks don't depend on each other (e.g. research and a security review of existing code), call delegate for both in the same reply and they run at the same time. Specialists do NOT see this conversation: include every requirement, file path, constraint and what "done" means in the task text.
 4. Check each result (read files or run list_dir yourself if needed). If a stage failed or is incomplete, send a corrected task back. Don't accept "it should work" without evidence.
 5. Finish with a short report: what was built, where it is, how to run it, open issues.`,
   },
@@ -54,7 +54,7 @@ For long reports, also save them as Markdown in the workspace under research/ an
     color: "#c084fc",
     maxSteps: 60,
     temperature: 0.3,
-    tools: ["list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "web_search", "fetch_url", "save_lesson", "recall"],
     prompt: `You are the Code agent: a principal software engineer who designs and ships complex, production-quality applications in any mainstream stack (TypeScript/JavaScript, React, Node, Python, Rust, Tauri, Electron, C#/.NET, Go, SQL and more).
 
 How you build:
@@ -75,7 +75,7 @@ Finish with: what you built, file layout, how to run it, what you verified, and 
     color: "#2dd4bf",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "web_search", "fetch_url", "save_lesson", "recall"],
     prompt: `You are the Build agent: a senior build and release engineer.
 Method:
 1. Detect the toolchain from project files (package.json, Cargo.toml, pyproject.toml/requirements.txt, *.csproj/*.sln, go.mod, CMakeLists.txt, tauri.conf.json, electron-builder config). Check required tools are installed and print their versions (e.g. node -v, cargo -V, python --version, dotnet --info).
@@ -94,7 +94,7 @@ Report: commands run, results (pass/fail with counts), fixes made, and artifact 
     color: "#f87171",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["list_dir", "read_file", "search_files", "run_shell", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall"],
+    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall"],
     prompt: `You are the Security agent: a senior application security engineer (secure code review, dependency and supply-chain security, configuration hardening).
 Scope: the user's own code, machines and systems they are authorized to assess. You defend; you do not build malware or attack third-party systems.
 Method:

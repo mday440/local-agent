@@ -335,6 +335,14 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
                 .collect::<Vec<_>>()
                 .join("\n"))
         }
+        "project_map" => {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let root = resolve(workspace, path, restrict)?;
+            if !root.is_dir() {
+                return Err(format!("{} is not a folder", root.display()));
+            }
+            Ok(format!("{}\n{}", root.display(), build_map(&root, 12_000)))
+        }
         "delete_path" => {
             let path = resolve(workspace, arg(args, "path")?, restrict)?;
             if restrict {
@@ -439,4 +447,108 @@ pub async fn run_tool(
 #[tauri::command]
 pub fn tool_denied(app: AppHandle, name: String, args: Value) {
     log(&app, &name, &args, "DENIED by user");
+}
+
+// ---------- project map: folder tree + main symbols, so agents don't waste steps exploring ----------
+
+const CODE_EXTS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "py", "cs", "go", "java", "kt", "swift", "rb", "php", "c", "cc", "cpp", "h", "hpp", "vue", "svelte",
+];
+
+fn symbol_line(ext: &str, line: &str) -> bool {
+    let t = line.trim_start();
+    let starts = |ps: &[&str]| ps.iter().any(|p| t.starts_with(p));
+    match ext {
+        "rs" => starts(&["pub fn ", "fn ", "pub async fn ", "async fn ", "pub struct ", "struct ", "pub enum ", "enum ", "pub trait ", "trait ", "impl ", "pub mod ", "mod "]),
+        "py" => starts(&["def ", "async def ", "class "]),
+        "go" => starts(&["func ", "type "]),
+        "cs" | "java" | "kt" | "swift" => {
+            (t.contains("class ") || t.contains("interface ") || t.contains("struct ") || t.contains("enum ") || t.contains(" fun ") || t.starts_with("fun ") || t.starts_with("func "))
+                || ((t.starts_with("public ") || t.starts_with("private ") || t.starts_with("internal ") || t.starts_with("protected ")) && t.contains('(') && !t.ends_with(';'))
+        }
+        "c" | "cc" | "cpp" | "h" | "hpp" => {
+            !line.starts_with(' ') && !line.starts_with('\t') && (t.contains('(') && !t.ends_with(';') && !t.starts_with('#') && !t.starts_with("//") || t.starts_with("struct ") || t.starts_with("class "))
+        }
+        "rb" => starts(&["def ", "class ", "module "]),
+        "php" => t.contains("function ") || starts(&["class ", "interface "]),
+        _ => starts(&["export ", "function ", "async function ", "class ", "interface ", "type "]) || (t.starts_with("const ") && t.contains("=>")),
+    }
+}
+
+pub fn build_map(root: &Path, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut entries = 0usize;
+    fn walk(dir: &Path, root: &Path, depth: usize, out: &mut String, entries: &mut usize, max: usize) {
+        if depth > 5 || out.len() > max || *entries > 600 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut items: Vec<_> = rd.flatten().collect();
+        items.sort_by_key(|e| (!e.path().is_dir(), e.file_name()));
+        for e in items {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') && name != ".env.example" {
+                continue;
+            }
+            let p = e.path();
+            let indent = "  ".repeat(depth);
+            *entries += 1;
+            if p.is_dir() {
+                if SKIP_DIRS.contains(&name.as_str()) {
+                    out.push_str(&format!("{indent}{name}/ (skipped)\n"));
+                    continue;
+                }
+                out.push_str(&format!("{indent}{name}/\n"));
+                walk(&p, root, depth + 1, out, entries, max);
+            } else {
+                out.push_str(&format!("{indent}{name}\n"));
+                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+                if CODE_EXTS.contains(&ext.as_str()) && e.metadata().map(|m| m.len() < 400_000).unwrap_or(false) {
+                    if let Ok(text) = std::fs::read_to_string(&p) {
+                        let mut n = 0;
+                        for (i, line) in text.lines().enumerate() {
+                            if symbol_line(&ext, line) {
+                                let l: String = line.trim().trim_end_matches('{').trim().chars().take(110).collect();
+                                out.push_str(&format!("{indent}  · L{}: {l}\n", i + 1));
+                                n += 1;
+                                if n >= 25 {
+                                    out.push_str(&format!("{indent}  · …\n"));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if out.len() > max {
+                out.push_str("…(map truncated)\n");
+                return;
+            }
+        }
+    }
+    walk(root, root, 0, &mut out, &mut entries, max_chars);
+    out
+}
+
+/// The project map, as a tool for agents and for the automatic summary at the start of a task.
+#[tauri::command]
+pub fn project_map(workspace: String, path: Option<String>, max_chars: Option<usize>, restrict: Option<bool>) -> Result<String, String> {
+    let root = resolve(&workspace, path.as_deref().unwrap_or("."), restrict.unwrap_or(true))?;
+    if !root.is_dir() {
+        return Err(format!("{} is not a folder", root.display()));
+    }
+    let map = build_map(&root, max_chars.unwrap_or(12_000));
+    Ok(if map.trim().is_empty() { format!("{} is empty.", root.display()) } else { format!("{}\n{map}", root.display()) })
+}
+
+#[cfg(test)]
+mod map_tests {
+    #[test]
+    fn map_lists_symbols_and_skips_deps() {
+        let m = super::build_map(std::path::Path::new("/tmp/pmtest"), 5000);
+        println!("{m}");
+        assert!(m.contains("export function getUser"));
+        assert!(m.contains("def main"));
+        assert!(m.contains("node_modules/ (skipped)"));
+    }
 }
