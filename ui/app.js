@@ -961,7 +961,7 @@ $("startFresh").addEventListener("click", async () => {
   const ok = await askConfirm(
     "Start fresh?",
     "Clears the Kennel and every agent's chat",
-    "Clears every agent's activity log, status, handoff trail and chat conversation.\n\nKept: what each agent has learned, team memory, mission history (Missions tab) and undo points."
+    "Clears every agent's activity log, status, handoff trail and chat conversation, and the tool log (Logs).\n\nKept: what each agent has learned, team memory, mission history (Missions tab has its own Clear history) and undo points."
   );
   if (!ok) return;
   for (const id of AGENT_ORDER) {
@@ -970,6 +970,7 @@ $("startFresh").addEventListener("click", async () => {
   }
   saveHistories();
   store.set("status", {});
+  await invoke("clear_tool_log").catch(() => {});
   renderHistory();
   scheduleTeamRender();
 });

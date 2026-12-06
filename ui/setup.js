@@ -231,3 +231,68 @@ async function autoStartEngines() {
   }
   pollEngine();
 }
+
+
+// ---------- Team mode: several agents on the main engine at once ----------
+const TEAM_KV = "--cache-type-k q8_0 --cache-type-v q8_0 -fa on";
+const MODE_LADDER = [
+  { label: "3 agents at once", slots: 3, ctx: 12288, extra: TEAM_KV, draft: false },
+  { label: "2 agents at once", slots: 2, ctx: 12288, extra: TEAM_KV, draft: false },
+  { label: "2 agents at once (smaller context)", slots: 2, ctx: 8192, extra: "", draft: false },
+];
+const stripTeamArgs = (s) => String(s || "").replace(/--cache-type-[kv]\s+\S+/g, "").replace(/(^|\s)-fa\s+(on|off|auto)/g, " ").replace(/\s+/g, " ").trim();
+
+async function tryEngineConfig(cfg) {
+  const E = settings.engines.main;
+  Object.assign(E, { slots: cfg.slots, ctx: cfg.ctx, extraArgs: [stripTeamArgs(E.extraArgs), cfg.extra].filter(Boolean).join(" ") });
+  if (!cfg.draft) {
+    if (E.draft) E.savedDraft = E.draft;
+    E.draft = "";
+  } else if (!E.draft && E.savedDraft) E.draft = E.savedDraft;
+  saveSettings();
+  await invoke("stop_server", { engine: "main" });
+  await startEngine("main");
+  for (let i = 0; i < 150; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    await pollEngine();
+    if (engineOk("main")) return true;
+    if (!engineState.main?.running) return false; // crashed while loading (usually out of GPU memory)
+  }
+  return false;
+}
+
+async function setTeamMode(team) {
+  if (running.size) return alertBox("Stop the running agents first, then switch modes.");
+  if (!settings.engines.main.model) return alertBox("Set up a main model first (Run one-click setup).");
+  const msg = $("modeMsg");
+  $("teamMode").disabled = $("soloMode").disabled = true;
+  try {
+    if (!team) {
+      msg.textContent = "Switching to solo mode…";
+      const ok = await tryEngineConfig({ slots: 1, ctx: 16384, extra: "", draft: true });
+      settings.engineMode = "solo";
+      msg.textContent = ok ? "Solo mode: one agent at a time, with the speed boost." : "Couldn't start the engine. Check Logs → Engine output.";
+    } else {
+      let done = null;
+      for (const cfg of MODE_LADDER) {
+        msg.textContent = `Trying ${cfg.label}… (loading the model takes up to a minute)`;
+        if (await tryEngineConfig(cfg)) { done = cfg; break; }
+      }
+      if (done) {
+        settings.engineMode = "team";
+        msg.textContent = `Team mode on: ${done.label} (${Math.round(done.ctx / 1024)}k context each).`;
+      } else {
+        msg.textContent = "Team mode didn't fit in GPU memory. Going back to solo mode…";
+        const ok = await tryEngineConfig({ slots: 1, ctx: 16384, extra: "", draft: true });
+        settings.engineMode = "solo";
+        msg.textContent = ok ? "Team mode didn't fit, so solo mode is back on. Logs → Engine output shows why." : "Couldn't start the engine. Check Logs → Engine output.";
+      }
+    }
+    saveSettings();
+  } finally {
+    $("teamMode").disabled = $("soloMode").disabled = false;
+    renderEngineCards();
+  }
+}
+$("teamMode").addEventListener("click", () => setTeamMode(true));
+$("soloMode").addEventListener("click", () => setTeamMode(false));

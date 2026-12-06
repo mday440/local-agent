@@ -51,6 +51,13 @@ async function showMission(id) {
 }
 $("missionSearch").addEventListener("input", renderMissionList);
 $("missionRefresh").addEventListener("click", refreshMissions);
+$("missionClear").addEventListener("click", async () => {
+  if (!(await askConfirm("Clear mission history?", "Missions → History", "Deletes every saved mission record. Lessons, training data and undo points are kept."))) return;
+  const n = await invoke("missions_clear").catch(() => 0);
+  $("missionDetail").classList.add("hidden");
+  await refreshMissions();
+  alertBox(`Cleared ${n} missions.`);
+});
 
 // Live mission bookkeeping, used by the agent loop.
 const liveMissions = {}; // root agent id -> record being built

@@ -246,3 +246,23 @@ pub fn default_workspace(app: AppHandle) -> Result<String, String> {
 pub fn free_space(app: AppHandle) -> Result<u64, String> {
     fs2::available_space(crate::models::models_dir(&app)).map_err(|e| e.to_string())
 }
+
+// ---------- clearing logs ----------
+
+/// Empties the agents' tool log (every tool call) used by Logs and Guardian's audit.
+#[tauri::command]
+pub fn clear_tool_log(app: AppHandle) -> Result<(), String> {
+    std::fs::write(crate::tools::log_path(&app), "").map_err(|e| e.to_string())
+}
+
+/// Deletes all saved mission records (Missions → History).
+#[tauri::command]
+pub fn missions_clear(app: AppHandle) -> Result<usize, String> {
+    let mut n = 0;
+    for e in std::fs::read_dir(missions_dir(&app)).map_err(|e| e.to_string())?.flatten() {
+        if e.path().extension().and_then(|x| x.to_str()) == Some("json") && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    Ok(n)
+}

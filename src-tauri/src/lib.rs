@@ -168,6 +168,8 @@ pub fn run() {
             extras::update_install,
             extras::default_workspace,
             extras::free_space,
+            extras::clear_tool_log,
+            extras::missions_clear,
             tools::project_map,
             tools::read_image,
             checkpoints::checkpoint_create,
