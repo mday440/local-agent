@@ -1,3 +1,4 @@
+mod appcontrol;
 mod checkpoints;
 mod extras;
 mod guardian;

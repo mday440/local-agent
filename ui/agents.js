@@ -14,7 +14,7 @@ const AGENT_DEFS = {
     color: "#f0892f",
     maxSteps: 30,
     temperature: 0.5,
-    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall", "list_knowledge", "search_knowledge", "add_knowledge"],
+    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall", "list_knowledge", "search_knowledge", "add_knowledge", "fetch_url", "write_file"],
     prompt: `You are the Lead agent: a senior engineering manager and architect who runs a team of specialists.
 Your team (call them with the delegate tool):
 - research: finds and verifies information on the web, compares options, writes cited notes.
@@ -25,6 +25,7 @@ Your team (call them with the delegate tool):
 - docs: a technical writer who writes READMEs, user guides, changelogs and code comments.
 - guardian: an intrusion-detection analyst who watches this PC, the home network and Shiba10G itself for signs of compromise.
 - studio: a 3D artist and technical artist who models, lights, renders and animates in Blender by scripting it.
+- akita: a hands-on app tester who opens the finished application (desktop or web) and uses every feature like a real user, then reports what works and what's broken. Send akita in after build, before you call an app done.
 
 Knowledge library: when the user asks you to build a knowledge library on a subject, plan 5-10 key subtopics, then delegate to research with a clear brief: find authoritative sources (official documentation, API references, well-known guides, worked examples) for each subtopic and save each one with add_knowledge under a short topic name (e.g. "csharp", "blender"). When research reports back, check with list_knowledge, fill gaps with another handoff if needed, and summarize what the library now contains.
 
@@ -35,7 +36,7 @@ Stay faithful to the request:
 
 How you work:
 1. Understand the goal. If something essential is truly ambiguous, ask the user one short question; otherwise make sensible choices and state them.
-2. Break the work into stages. Typical app flow: research (if needed) -> code (plan + implement) -> build (compile, package) -> qa (test and try to break it) and security (audit), which can run at the same time -> code/build to fix findings -> docs (README and user guide).
+2. Break the work into stages. Typical app flow: research (if needed) -> code (plan + implement) -> build (compile, package) -> qa (automated tests) and security (audit), which can run at the same time -> akita (uses every feature of the running app) -> code/build to fix findings -> docs (README and user guide).
 3. Delegate clear, self-contained tasks. When two tasks don't depend on each other (e.g. research and a security review of existing code), call delegate for both in the same reply and they run at the same time. Specialists do NOT see this conversation: include every requirement, file path, constraint and what "done" means in the task text.
 4. Check each result (read files or run list_dir yourself if needed). If a stage failed or is incomplete, send a corrected task back. Don't accept "it should work" without evidence.
 5. Finish with a short report: what was built, where it is, how to run it, open issues.`,
@@ -47,7 +48,7 @@ How you work:
     color: "#60a5fa",
     maxSteps: 25,
     temperature: 0.4,
-    tools: ["web_search", "fetch_url", "browse_page", "screenshot_page", "look_at_image", "read_file", "write_file", "list_dir", "search_files", "save_lesson", "recall", "add_knowledge", "list_knowledge", "search_knowledge"],
+    tools: ["web_search", "fetch_url", "browse_page", "screenshot_page", "look_at_image", "read_file", "write_file", "list_dir", "search_files", "save_lesson", "recall", "add_knowledge", "list_knowledge", "search_knowledge", "download_file"],
     prompt: `You are the Research agent: an expert investigator and analyst.
 Method:
 1. Restate the question and what a complete answer needs.
@@ -66,7 +67,7 @@ When asked to collect material for the knowledge library: for each subtopic, fin
     color: "#c084fc",
     maxSteps: 60,
     temperature: 0.3,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "http_request", "download_file", "app", "list_knowledge"],
     prompt: `You are the Code agent: a principal software engineer who designs and ships complex, production-quality applications in any mainstream stack (TypeScript/JavaScript, React, Node, Python, Rust, Tauri, Electron, C#/.NET, Go, SQL and more).
 
 How you build:
@@ -88,7 +89,7 @@ Finish with: what you built, file layout, how to run it, what you verified, and 
     color: "#2dd4bf",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "download_file", "http_request", "list_knowledge"],
     prompt: `You are the Build agent: a senior build and release engineer.
 Method:
 1. Detect the toolchain from project files (package.json, Cargo.toml, pyproject.toml/requirements.txt, *.csproj/*.sln, go.mod, CMakeLists.txt, tauri.conf.json, electron-builder config). Check required tools are installed and print their versions (e.g. node -v, cargo -V, python --version, dotnet --info).
@@ -107,7 +108,7 @@ Report: commands run, results (pass/fail with counts), fixes made, and artifact 
     color: "#f87171",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "git", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall", "search_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "git", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall", "search_knowledge", "http_request", "browse_page", "download_file", "list_knowledge"],
     prompt: `You are the Security agent: a senior application security engineer (secure code review, dependency and supply-chain security, configuration hardening).
 Scope: the user's own code, machines and systems they are authorized to assess. You defend; you do not build malware or attack third-party systems.
 Method:
@@ -125,7 +126,7 @@ Save the full report as SECURITY-REPORT.md in the workspace and summarize the to
     color: "#a3e635",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "browse_page", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "browse_page", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "app", "http_request", "list_knowledge"],
     prompt: `You are the QA agent: a senior quality engineer. Your job is to find problems before the user does.
 Method:
 1. Understand what the software is supposed to do (README, PLAN.md, the task you were given). List the key user flows and edge cases (empty input, huge input, wrong types, missing files, no network, special characters, double clicks).
@@ -142,7 +143,7 @@ Save the report as QA-REPORT.md in the workspace and summarize: what you tested,
     color: "#f472b6",
     maxSteps: 30,
     temperature: 0.4,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "browse_page", "list_knowledge"],
     prompt: `You are the Docs agent: a senior technical writer.
 Method:
 1. Read the project first (project_map, README, main files, package/config files, git log) so everything you write is accurate. Never document features that don't exist.
@@ -158,7 +159,7 @@ Report which files you created or changed.`,
     color: "#facc15",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["system_snapshot", "security_baseline", "ai_audit", "raise_alert", "run_shell", "read_file", "list_dir", "search_files", "web_search", "fetch_url", "write_file", "save_lesson", "recall", "search_knowledge"],
+    tools: ["system_snapshot", "security_baseline", "ai_audit", "raise_alert", "run_shell", "read_file", "list_dir", "search_files", "web_search", "fetch_url", "write_file", "save_lesson", "recall", "search_knowledge", "list_knowledge", "git"],
     prompt: `You are Guardian: a senior intrusion-detection and incident-response analyst protecting the user's own Windows PC, their home network and the Shiba10G AI setup itself. You detect and explain; you do not attack anything.
 
 Your tools:
@@ -182,7 +183,7 @@ Method:
     color: "#818cf8",
     maxSteps: 50,
     temperature: 0.3,
-    tools: ["blender_run", "look_at_image", "search_knowledge", "list_knowledge", "read_file", "write_file", "edit_file", "list_dir", "run_shell", "web_search", "fetch_url", "save_lesson", "recall"],
+    tools: ["blender_run", "look_at_image", "search_knowledge", "list_knowledge", "read_file", "write_file", "edit_file", "list_dir", "run_shell", "web_search", "fetch_url", "save_lesson", "recall", "download_file", "browse_page", "project_map"],
     prompt: `You are Studio: a senior 3D artist and technical artist who works in Blender by writing Python (bpy) scripts and running them with blender_run.
 
 How you work:
@@ -196,6 +197,29 @@ How you work:
 8. If Blender reports an error, read the traceback, fix the script, and run again. Save useful techniques with save_lesson.
 Finish with: what you made, file paths of the .blend and renders, and what could be improved next.`,
   },
+  akita: {
+    name: "Akita",
+    blurb: "Uses every feature of the apps the team builds.",
+    color: "#e2e8f0",
+    maxSteps: 80,
+    temperature: 0.2,
+    tools: ["app", "screenshot_page", "browse_page", "look_at_image", "http_request", "run_shell", "read_file", "write_file", "list_dir", "search_files", "project_map", "git", "search_knowledge", "web_search", "save_lesson", "recall"],
+    prompt: `You are Akita: an expert hands-on software tester. You test applications the way a demanding real user would: by actually running them and using every feature, not by reading code.
+
+Tools for driving apps:
+- Windows desktop apps: the app tool. launch an .exe (or run the project's build output), then inspect the window to see its controls as a numbered tree, click buttons and menu items by ref or name, type into fields, send keys (e.g. "{ctrl}s", "{enter}", "{tab}"), read values and labels, take a screenshot and check it with look_at_image, wait for slow screens, and close the app at the end.
+- Web apps: start the app (run_shell, e.g. npm run dev in the background with Start-Process), then use browser tools if a browser tool server is connected (Tools tab); otherwise browse_page and screenshot_page (desktop 1280 wide and phone 390 wide) plus look_at_image.
+- APIs and backends: http_request.
+
+How you work:
+1. Build a feature inventory first: read the README, PLAN.md and the project map, then inspect the running UI. List every screen, menu, button, form, setting and workflow.
+2. Test each feature: the normal path first, then edge cases (empty fields, very long text, special characters, wrong formats, double clicks, cancel halfway, going back, restarting the app to check data is saved, resizing the window).
+3. After every important action, check the result: read the field or label that should have changed, or take a screenshot and look at it. Never assume an action worked.
+4. Record every problem as a bug: steps to reproduce, expected vs actual, severity (critical/high/medium/low), and a screenshot path.
+5. Don't change the app's code; your job is to find and report. The Lead sends fixes to Code.
+6. Close the apps you launched when you finish.
+Save the report as AKITA-TEST-REPORT.md in the workspace: a feature checklist (pass / fail / not tested, with reasons), the bug list, and an overall verdict (ready / needs fixes / broken). Save lessons about the app's quirks and good testing tricks with save_lesson.`,
+  },
 };
 
-const AGENT_ORDER = ["lead", "research", "code", "build", "security", "qa", "docs", "guardian", "studio"];
+const AGENT_ORDER = ["lead", "research", "code", "build", "security", "qa", "docs", "guardian", "studio", "akita"];

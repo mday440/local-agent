@@ -576,6 +576,74 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             };
             Ok(format!("exit code: {}\nscript: {}\n{}", out.status.code().unwrap_or(-1), file.display(), tail))
         }
+        "http_request" => {
+            let url = arg(args, "url")?;
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("URL must start with http:// or https://".into());
+            }
+            let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("GET").to_uppercase();
+            let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| format!("Bad method {method}"))?;
+            let secs = args.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(30).clamp(1, 300);
+            let mut req = reqwest::Client::new().request(m, url).timeout(Duration::from_secs(secs));
+            if let Some(h) = args.get("headers").and_then(|v| v.as_object()) {
+                for (k, v) in h {
+                    req = req.header(k.as_str(), v.as_str().unwrap_or(&v.to_string()));
+                }
+            }
+            if let Some(b) = args.get("body") {
+                req = match b {
+                    Value::String(s) => req.body(s.clone()),
+                    other => req.json(other),
+                };
+            }
+            let started = std::time::Instant::now();
+            let resp = req.send().await.map_err(|e| e.to_string())?;
+            let status = resp.status();
+            let mut head = String::new();
+            for k in ["content-type", "content-length", "location", "set-cookie", "server", "cache-control"] {
+                if let Some(v) = resp.headers().get(k).and_then(|v| v.to_str().ok()) {
+                    head.push_str(&format!("{k}: {}\n", v.chars().take(200).collect::<String>()));
+                }
+            }
+            let body = resp.text().await.map_err(|e| e.to_string())?;
+            Ok(truncate(format!("HTTP {status} in {} ms\n{head}\n{body}", started.elapsed().as_millis()), MAX_OUT))
+        }
+        "download_file" => {
+            use futures_util::StreamExt;
+            use tokio::io::AsyncWriteExt;
+            let url = arg(args, "url")?;
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("URL must start with http:// or https://".into());
+            }
+            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let resp = reqwest::Client::builder()
+                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Shiba10G")
+                .build()
+                .map_err(|e| e.to_string())?
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                return Err(format!("Download failed: HTTP {}", resp.status()));
+            }
+            let mut file = tokio::fs::File::create(&path).await.map_err(|e| e.to_string())?;
+            let mut stream = resp.bytes_stream();
+            let mut n: u64 = 0;
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|e| e.to_string())?;
+                n += chunk.len() as u64;
+                if n > 2 * 1024 * 1024 * 1024 {
+                    return Err("Download is over 2 GB; stopped.".into());
+                }
+                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            }
+            file.flush().await.map_err(|e| e.to_string())?;
+            Ok(format!("Downloaded {} bytes to {}", n, path.display()))
+        }
         "delete_path" => {
             let path = resolve(workspace, arg(args, "path")?, restrict)?;
             if restrict {
@@ -670,6 +738,8 @@ pub async fn run_tool(
 ) -> Result<String, String> {
     let outcome = if ["system_snapshot", "security_baseline", "ai_audit"].contains(&name.as_str()) {
         crate::guardian::run(&app, &name, &args).await
+    } else if name == "app" {
+        crate::appcontrol::run(args.clone(), workspace.clone()).await
     } else {
         exec(&name, &args, &workspace, restrict).await
     };

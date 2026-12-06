@@ -1,6 +1,6 @@
 [package]
 name = "local-agent"
-version = "0.10.0"
+version = "0.11.0"
 description = "Local AI agent that runs its own model on your GPU"
 authors = ["mday440"]
 edition = "2021"
@@ -28,6 +28,9 @@ regex = "1"
 base64 = "0.22"
 fs2 = "0.4"
 sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+uiautomation = { version = "0.25", default-features = false, features = ["input", "control", "pattern", "screenshot"] }
 
 [profile.release]
 strip = true

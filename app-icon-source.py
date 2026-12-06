@@ -42,5 +42,6 @@ ACC = {
  "docs": '<path d="M6 24 L20 8 L23 11 L9 27 Z" fill="#f472b6"/><path d="M6 24 L9 27 L4.5 28.5 Z" fill="#fbe9d4"/><path d="M20 8 L23 11 L24.5 9.5 L21.5 6.5 Z" fill="#9d4b7a"/>',
  "guardian": '<circle cx="32" cy="59.5" r="5.2" fill="#a16207"/><path d="M32 55 L33.4 58.2 L36.8 58.4 L34.2 60.6 L35 64 L32 62.1 L29 64 L29.8 60.6 L27.2 58.4 L30.6 58.2 Z" fill="#facc15"/><path d="M13 22 Q32 8 51 22 L49 25 Q32 15 15 25 Z" fill="#facc15" opacity="0.9"/>',
  "studio": '<ellipse cx="26" cy="15" rx="13" ry="5" fill="#818cf8" transform="rotate(-14 26 15)"/><circle cx="21" cy="10.5" r="1.8" fill="#6366f1"/><path d="M50 40 L58 30" stroke="#a16207" stroke-width="2.2" stroke-linecap="round"/><path d="M57 31 l3 -4 l1.5 1.5 l-3.5 3.5 z" fill="#818cf8"/>',
+ "akita": '<path d="M17 14 L19 5 L24 10 L28 3 L32 10 L37 5 L39 14 Z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.2"/><circle cx="28" cy="10.5" r="1.8" fill="#ef4444"/><circle cx="21.5" cy="11.5" r="1" fill="#60a5fa"/><circle cx="34.5" cy="11.5" r="1" fill="#60a5fa"/>',
  "security": '<path d="M45 40 L56 36 L58 45 C58 53 51 57 51 57 C51 57 45 53 45 45 Z" fill="#f87171" stroke="#1d1916" stroke-width="1"/>',
 }
