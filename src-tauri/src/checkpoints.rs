@@ -90,6 +90,8 @@ fn create(app: &AppHandle, workspace: &str, label: &str) -> Result<Manifest, Str
     let id = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     let dir = root(app, workspace).join(&id);
     let store = dir.join("files");
+    // Create the folder up front: an empty workspace has no files to create it on the way.
+    std::fs::create_dir_all(&store).map_err(|e| format!("Couldn't create {}: {e}", store.display()))?;
     for (rel, _) in &files {
         let dest = store.join(rel);
         if let Some(parent) = dest.parent() {
@@ -106,7 +108,7 @@ fn create(app: &AppHandle, workspace: &str, label: &str) -> Result<Manifest, Str
         bytes: total,
     };
     std::fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest).unwrap())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Couldn't save the undo point list in {}: {e}", dir.display()))?;
     prune(app, workspace);
     Ok(manifest)
 }

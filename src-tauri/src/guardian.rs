@@ -291,3 +291,17 @@ mod tests {
         assert_eq!(super::lines("a\n b \n\n[warnings]\nx"), vec!["a", "b"]);
     }
 }
+
+#[cfg(test)]
+mod export {
+    /// Writes each section's script to /tmp/guardian-scripts (used to build a Windows test file).
+    #[test]
+    #[ignore]
+    fn export_scripts() {
+        let dir = std::path::Path::new("/tmp/guardian-scripts");
+        std::fs::create_dir_all(dir).unwrap();
+        for s in super::SECTIONS {
+            std::fs::write(dir.join(format!("{s}.ps1")), super::script(s).unwrap()).unwrap();
+        }
+    }
+}
