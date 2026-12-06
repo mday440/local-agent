@@ -1,3 +1,5 @@
+mod checkpoints;
+mod mcp;
 mod models;
 mod server;
 mod tools;
@@ -119,6 +121,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(server::ServerState::default())
         .manage(models::DownloadState::default())
+        .manage(mcp::McpState::default())
         .invoke_handler(tauri::generate_handler![
             pick_folder,
             pick_gguf,
@@ -133,6 +136,14 @@ pub fn run() {
             server::server_status,
             server::server_log,
             server::chat,
+            server::chat_stream,
+            checkpoints::checkpoint_create,
+            checkpoints::checkpoint_list,
+            checkpoints::checkpoint_restore,
+            mcp::mcp_start,
+            mcp::mcp_stop,
+            mcp::mcp_status,
+            mcp::mcp_call,
             models::list_models,
             models::download_model,
             models::cancel_download,
@@ -146,6 +157,8 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             server::shutdown(handle);
+            let state = handle.state::<mcp::McpState>();
+            tauri::async_runtime::block_on(mcp::shutdown(&state));
         }
     });
 }

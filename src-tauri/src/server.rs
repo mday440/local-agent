@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 pub const PORT: u16 = 8089;
@@ -187,13 +187,11 @@ pub struct Endpoint {
     model: String,
 }
 
-/// Sends one chat-completions request (OpenAI format) to the local engine,
-/// or to another OpenAI-compatible server if the agent has one set.
-#[tauri::command]
-pub async fn chat(mut body: Value, endpoint: Option<Endpoint>) -> Result<Value, String> {
+/// Builds the request for the agent's model server (built-in engine by default).
+fn chat_request(body: &mut Value, endpoint: Option<Endpoint>, port: u16) -> (String, reqwest::RequestBuilder) {
     let ep = endpoint.unwrap_or_default();
     let url = if ep.url.trim().is_empty() {
-        format!("{}/v1/chat/completions", base_url())
+        format!("http://127.0.0.1:{port}/v1/chat/completions")
     } else {
         let base = ep.url.trim().trim_end_matches('/');
         if base.ends_with("/chat/completions") {
@@ -205,15 +203,19 @@ pub async fn chat(mut body: Value, endpoint: Option<Endpoint>) -> Result<Value, 
     if !ep.model.trim().is_empty() {
         body["model"] = Value::String(ep.model.trim().to_string());
     }
-    let client = reqwest::Client::new();
-    let mut req = client
-        .post(&url)
-        .json(&body)
-        .timeout(Duration::from_secs(1800));
+    let mut req = reqwest::Client::new().post(&url).timeout(Duration::from_secs(1800));
     if !ep.api_key.trim().is_empty() {
         req = req.bearer_auth(ep.api_key.trim());
     }
+    (url, req)
+}
+
+/// Sends one chat-completions request (OpenAI format) and waits for the whole answer.
+#[tauri::command]
+pub async fn chat(mut body: Value, endpoint: Option<Endpoint>, port: Option<u16>) -> Result<Value, String> {
+    let (url, req) = chat_request(&mut body, endpoint, port.unwrap_or(PORT));
     let resp = req
+        .json(&body)
         .send()
         .await
         .map_err(|e| format!("Model server not reachable ({url}): {e}"))?;
@@ -223,4 +225,131 @@ pub async fn chat(mut body: Value, endpoint: Option<Endpoint>) -> Result<Value, 
         return Err(format!("Engine error {status}: {text}"));
     }
     serde_json::from_str(&text).map_err(|e| format!("Bad response from engine: {e}"))
+}
+
+#[derive(Clone, Serialize)]
+struct Delta {
+    req_id: String,
+    content: String,
+    reasoning: String,
+}
+
+/// Same as `chat`, but streams the answer: emits "chat-delta" events as text arrives
+/// and returns the assembled message (including tool calls) at the end.
+#[tauri::command]
+pub async fn chat_stream(
+    app: AppHandle,
+    mut body: Value,
+    endpoint: Option<Endpoint>,
+    port: Option<u16>,
+    req_id: String,
+) -> Result<Value, String> {
+    use futures_util::StreamExt;
+    use tauri::Emitter;
+    body["stream"] = Value::Bool(true);
+    let (url, req) = chat_request(&mut body, endpoint, port.unwrap_or(PORT));
+    let resp = req
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Model server not reachable ({url}): {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!("Engine error {status}: {text}"));
+    }
+    let is_sse = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.contains("event-stream"))
+        .unwrap_or(false);
+    if !is_sse {
+        // Server ignored streaming: treat as a normal response.
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        return serde_json::from_str(&text).map_err(|e| format!("Bad response from engine: {e}"));
+    }
+
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut calls: Vec<Value> = Vec::new();
+    let mut timings = Value::Null;
+    let mut usage = Value::Null;
+    let mut finish = Value::Null;
+    let mut buf = String::new();
+    let mut stream = resp.bytes_stream();
+    let mut last_emit = std::time::Instant::now();
+    let (mut pend_c, mut pend_r) = (String::new(), String::new());
+
+    'outer: while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            let Some(data) = line.strip_prefix("data:") else { continue };
+            let data = data.trim();
+            if data == "[DONE]" {
+                break 'outer;
+            }
+            let Ok(ev) = serde_json::from_str::<Value>(data) else { continue };
+            if let Some(t) = ev.get("timings") {
+                timings = t.clone();
+            }
+            if let Some(u) = ev.get("usage").filter(|u| !u.is_null()) {
+                usage = u.clone();
+            }
+            let Some(choice) = ev.pointer("/choices/0") else { continue };
+            if let Some(f) = choice.get("finish_reason").filter(|f| !f.is_null()) {
+                finish = f.clone();
+            }
+            let Some(delta) = choice.get("delta") else { continue };
+            if let Some(c) = delta.get("content").and_then(|c| c.as_str()) {
+                content.push_str(c);
+                pend_c.push_str(c);
+            }
+            if let Some(r) = delta.get("reasoning_content").and_then(|c| c.as_str()) {
+                reasoning.push_str(r);
+                pend_r.push_str(r);
+            }
+            for tc in delta.get("tool_calls").and_then(|t| t.as_array()).into_iter().flatten() {
+                let idx = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(calls.len() as u64) as usize;
+                while calls.len() <= idx {
+                    calls.push(json!({"id": "", "type": "function", "function": {"name": "", "arguments": ""}}));
+                }
+                let slot = &mut calls[idx];
+                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                    slot["id"] = Value::String(id.to_string());
+                }
+                if let Some(n) = tc.pointer("/function/name").and_then(|v| v.as_str()) {
+                    let cur = slot["function"]["name"].as_str().unwrap_or("").to_string();
+                    slot["function"]["name"] = Value::String(cur + n);
+                }
+                if let Some(a) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
+                    let cur = slot["function"]["arguments"].as_str().unwrap_or("").to_string();
+                    slot["function"]["arguments"] = Value::String(cur + a);
+                }
+            }
+            if last_emit.elapsed() > Duration::from_millis(60) && !(pend_c.is_empty() && pend_r.is_empty()) {
+                let _ = app.emit("chat-delta", Delta { req_id: req_id.clone(), content: std::mem::take(&mut pend_c), reasoning: std::mem::take(&mut pend_r) });
+                last_emit = std::time::Instant::now();
+            }
+        }
+    }
+    if !(pend_c.is_empty() && pend_r.is_empty()) {
+        let _ = app.emit("chat-delta", Delta { req_id, content: pend_c, reasoning: pend_r });
+    }
+    for (i, c) in calls.iter_mut().enumerate() {
+        if c["id"].as_str().unwrap_or("").is_empty() {
+            c["id"] = Value::String(format!("call_{i}_{}", chrono::Local::now().timestamp_millis()));
+        }
+    }
+    let mut message = json!({"role": "assistant", "content": content});
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = Value::String(reasoning);
+    }
+    if !calls.is_empty() {
+        message["tool_calls"] = Value::Array(calls);
+    }
+    Ok(json!({"choices": [{"message": message, "finish_reason": finish}], "timings": timings, "usage": usage}))
 }

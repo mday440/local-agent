@@ -19,6 +19,7 @@
       <button class="nav active" data-view="team">Kennel</button>
       <button class="nav" data-view="chat">Chat</button>
       <button class="nav" data-view="agents">Agents</button>
+      <button class="nav" data-view="tools">Tools</button>
       <button class="nav" data-view="models">Models</button>
       <button class="nav" data-view="settings">Settings</button>
       <button class="nav" data-view="logs">Logs</button>
@@ -40,6 +41,7 @@
           </div>
           <div class="kennel-head-actions">
             <span class="pill" id="teamSummary"></span>
+            <button class="btn ghost" id="undoMission" title="Put the workspace back the way it was before the last mission">Undo last mission</button>
             <button class="btn primary" id="newMission">New mission</button>
           </div>
         </header>
@@ -83,6 +85,32 @@
       <div class="scroll">
         <p class="hint">Each agent can use the built-in engine or its own OpenAI-compatible server (llama-server, LM Studio or vLLM on another PC, or a rented GPU). Give the Code agent the strongest model you have.</p>
         <div id="agentCards" class="stack"></div>
+      </div>
+    </section>
+
+    <!-- TOOLS (MCP) -->
+    <section class="view" id="view-tools">
+      <header class="topbar"><h1>Tools</h1></header>
+      <div class="scroll">
+        <p class="hint">Plug ready-made tool packs (MCP servers) into every agent. Most need <b>Node.js</b> installed (nodejs.org). Untrusted servers ask before each use, and their output is treated like web content.</p>
+        <div class="card"><h3>Your tool servers</h3><div id="mcpList"></div></div>
+        <div class="card">
+          <h3>Add a tool server</h3>
+          <div class="presets" id="mcpPresets"></div>
+          <div class="row">
+            <label>Name <input type="text" id="mcpName" placeholder="browser" /></label>
+            <label>Command <input type="text" id="mcpCommand" placeholder="npx" /></label>
+            <label class="grow">Arguments <input type="text" id="mcpArgs" placeholder="-y @playwright/mcp@latest" /></label>
+          </div>
+          <label>Environment variables (one KEY=value per line, e.g. API keys)
+            <textarea id="mcpEnv" rows="2"></textarea>
+          </label>
+          <div class="row">
+            <label class="toggle"><input type="checkbox" id="mcpTrusted" /> Trusted</label>
+            <button class="btn primary" id="mcpAdd">Add and start</button>
+            <span class="status-text" id="mcpMsg"></span>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -157,6 +185,13 @@
           <p class="hint">Shell commands start in the workspace but can reach anything your Windows account can. Approvals below are your safety net.</p>
         </div>
         <div class="card">
+          <h3>Undo points</h3>
+          <label class="toggle"><input type="checkbox" id="autoCheckpoint" checked /> Save an undo point of the workspace before every mission</label>
+          <p class="hint">Skips build and dependency folders (node_modules, target, .git…). The last 15 are kept.</p>
+          <div id="checkpointList"></div>
+          <div class="row"><button class="btn ghost small" id="refreshCheckpoints">Refresh</button><button class="btn small" id="makeCheckpoint">Save one now</button></div>
+        </div>
+        <div class="card">
           <h3>Approvals</h3>
           <label>Ask before an agent…
             <select id="approval">
@@ -165,6 +200,8 @@
               <option value="none">Never ask — fully automatic</option>
             </select>
           </label>
+          <label class="toggle"><input type="checkbox" id="webGuard" checked /> After an agent reads web pages or untrusted tools, always ask before it writes, deletes or runs commands (protects against instructions hidden in web pages)</label>
+          <label class="toggle"><input type="checkbox" id="streaming" checked /> Show replies as they're written (live typing)</label>
         </div>
       </div>
     </section>
@@ -206,5 +243,7 @@
   <script src="avatars.js"></script>
   <script src="agents.js"></script>
   <script src="app.js"></script>
+  <script src="mcp.js"></script>
+  <script src="boot.js"></script>
 </body>
 </html>
