@@ -62,8 +62,10 @@ const ENGINES = {
   second: { title: "Second engine (optional)", port: 8091, desc: "Run a second model at the same time, e.g. a coding model for the Code agent or a vision model. Both must fit in your GPU memory together (smaller models or fewer GPU layers)." },
   embed: { title: "Memory engine (optional)", port: 8090, desc: "A small embedding model so agents find past lessons by meaning, not just matching words." },
 };
+const DEFAULT_ENGINE_NAMES = { main: "Shiba10G", second: "Shiba10G Second", embed: "Shiba10G Memory" };
 for (const k of Object.keys(ENGINES)) {
   settings.engines[k] = Object.assign(
+    { name: DEFAULT_ENGINE_NAMES[k] },
     k === "main"
       ? { model: settings.lastModel || "", ctx: settings.ctx || 16384, gpuLayers: settings.gpuLayers ?? 99, extraArgs: settings.extraArgs || "", slots: 1, draft: "", mmproj: "" }
       : k === "second"
@@ -71,7 +73,13 @@ for (const k of Object.keys(ENGINES)) {
       : { model: "", ctx: 2048, gpuLayers: 99, extraArgs: "" },
     settings.engines[k] || {}
   );
+  if (!settings.engines[k].name) settings.engines[k].name = DEFAULT_ENGINE_NAMES[k];
 }
+/** "Qwen3-8B-Q4_K_M.gguf" -> "Qwen3 8B": the base model, for the "built on" note. */
+function baseModelName(path) {
+  return baseName(path || "").replace(/\.gguf$/i, "").replace(/[-_.](Q\d[\w]*|IQ\d[\w]*|f16|bf16|q8_0|Instruct|it)\b.*$/i, "").replace(/[-_]/g, " ").trim();
+}
+const engineName = (k) => settings.engines[k]?.name || DEFAULT_ENGINE_NAMES[k] || k;
 const saveSettings = () => store.set("settings", settings);
 
 // Effective config for an agent = defaults + user overrides.
@@ -322,13 +330,14 @@ async function pollEngine() {
   const s = engineState.main;
   $("engineDot").className = "dot " + (s.ready ? "ready" : s.running ? "loading" : s.exit_code != null ? "error" : "");
   $("engineText").textContent = s.ready ? "Engine ready" : s.running ? "Loading model…" : s.exit_code != null ? "Engine crashed (see Logs)" : "Engine stopped";
-  $("engineModel").textContent = s.model ? baseName(s.model) + (lastTps ? ` · ${lastTps.toFixed(0)} tok/s` : "") : "";
+  $("engineText").textContent = s.ready ? `${engineName("main")} ready` : $("engineText").textContent;
+  $("engineModel").textContent = s.model ? `built on ${baseModelName(s.model)}` + (lastTps ? ` · ${lastTps.toFixed(0)} tok/s` : "") : "";
   $("engineExtra").innerHTML = ["second", "embed"]
     .filter((k) => engineState[k].running || engineState[k].exit_code != null)
     .map((k) => {
       const e = engineState[k];
       const cls = e.ready ? "ready" : e.running ? "loading" : "error";
-      return `<div class="engine-row small"><span class="dot ${cls}"></span>${k === "embed" ? "Memory" : "Second"}: ${escapeHtml(baseName(e.model || ""))}</div>`;
+      return `<div class="engine-row small"><span class="dot ${cls}"></span>${escapeHtml(engineName(k))} <span class="muted">(${escapeHtml(baseModelName(e.model))})</span></div>`;
     })
     .join("");
   for (const k of Object.keys(ENGINES)) {
@@ -336,7 +345,7 @@ async function pollEngine() {
     if (!st) continue;
     const e = engineState[k];
     st.innerHTML = `<span class="dot ${e.ready ? "ready" : e.running ? "loading" : e.exit_code != null ? "error" : ""}"></span> ` +
-      (e.ready ? `Running ${escapeHtml(baseName(e.model))}` : e.running ? "Loading onto the GPU…" : e.exit_code != null ? "Stopped unexpectedly. Check Logs (often: not enough GPU memory)." : "Stopped");
+      (e.ready ? `${escapeHtml(engineName(k))} is running (built on ${escapeHtml(baseModelName(e.model))})` : e.running ? "Loading onto the GPU…" : e.exit_code != null ? "Stopped unexpectedly. Check Logs (often: not enough GPU memory)." : "Stopped");
   }
 }
 setInterval(pollEngine, 2000);
@@ -362,6 +371,7 @@ function renderEngineCards() {
     card.innerHTML = `
       <h3>${info.title}</h3>
       <p class="hint">${info.desc}</p>
+      <div class="row"><label class="grow">Engine name <input type="text" data-k="name" value="${escapeHtml(c.name || "")}" placeholder="${DEFAULT_ENGINE_NAMES[k]}" /></label></div>
       <div class="row">
         <label class="grow">Model <select data-k="model">${opts(c.model, false, (m) => !isProj(m))}</select></label>
         <button class="btn ghost" data-a="browse">Browse…</button>
@@ -578,8 +588,8 @@ function renderAgentsView() {
       <div class="row">
         <label>Model
           <select data-k="source">
-            <option value="local">Main engine</option>
-            <option value="second">Second engine</option>
+            <option value="local">${escapeHtml(engineName("main"))} (main engine)</option>
+            <option value="second">${escapeHtml(engineName("second"))} (second engine)</option>
             <option value="remote">Other server (OpenAI-compatible)</option>
           </select>
         </label>
@@ -1275,13 +1285,19 @@ const saveHistories = () => {
   store.set("histories", histories);
 };
 
+function identityLine(cfg) {
+  if (cfg.endpoint) return "";
+  const k = cfg.engine || "main";
+  const base = baseModelName(settings.engines[k]?.model);
+  return `Your model is called ${engineName(k)}${base ? ` (built on the open ${base} model)` : ""}. If asked what model or AI you are, say you're ${engineName(k)}${base ? `, built on ${base}` : ""}.`;
+}
 function systemPrompt(cfg, lessons, extra = {}) {
   const learned = lessons.trim()
     ? `\n\nLessons you have learned from past tasks (follow them):\n${lessons.trim().slice(-4000)}`
     : "";
   const team = extra.team?.trim() ? `\n\nTeam memory (shared by all agents):\n${extra.team.trim().slice(-2500)}` : "";
   const map = extra.map ? `\n\nProject map of the workspace (taken at the start of this task; may change as you work):\n${extra.map}` : "";
-  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC.\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}${learned}${team}${map}`;
+  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC. ${identityLine(cfg)}\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}${learned}${team}${map}`;
 }
 
 const CHANGES = new Set(["write_file", "edit_file", "delete_path"]);
