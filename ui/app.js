@@ -1879,6 +1879,28 @@ async function lookAtImage(args) {
   }
 }
 
+// A malformed tool call makes the engine 500. Re-ask with a higher temperature each time so the
+// model samples different (valid) JSON instead of repeating the same broken output.
+async function chatLive(cfg, body, view, agentId) {
+  for (let attempt = 0; ; attempt++) {
+    const base = typeof body.temperature === "number" ? body.temperature : 0.3;
+    const b = attempt === 0 ? body : { ...body, temperature: Math.min(0.9, base + 0.2 * attempt) };
+    try {
+      return await chatOnce(cfg, b, view, agentId);
+    } catch (e) {
+      if (badToolJson(e) && attempt < 4) {
+        if (agentId) {
+          setStatus(agentId, { detail: "The model wrote a malformed tool call; asking it again…" });
+          logEvent(agentId, "warn", `Malformed tool-call JSON; retrying (try ${attempt + 2})`);
+        }
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
 // ---------- engine queue and self-healing ----------
 // Each built-in engine serves `slots` requests at a time; extra agents wait their turn here
 // instead of piling onto the engine (which caused timeouts and crashes).
@@ -1940,27 +1962,16 @@ const badToolJson = (e) => /parse tool call arguments|failed to parse tool call|
 async function engineChat(cfg, agentId, call) {
   const port = cfg.port || null;
   const onWait = (n) => agentId && setStatus(agentId, { detail: `Waiting for its turn on the engine (${n} ahead)…` });
-  for (let jsonRetries = 0; ; jsonRetries++) {
-    try {
-      return await withEngine(port, onWait, call);
-    } catch (e) {
-      // Malformed tool-call JSON: ask the model again a few times before giving up.
-      if (badToolJson(e) && jsonRetries < 3) {
-        if (agentId) {
-          setStatus(agentId, { detail: "The model wrote a malformed tool call; asking it again…" });
-          logEvent(agentId, "warn", "Engine couldn't parse a tool call (bad JSON); retrying");
-        }
-        await new Promise((r) => setTimeout(r, 400));
-        continue;
-      }
-      if (!port || !unreachable(e)) throw e;
-      if (agentId) {
-        setStatus(agentId, { detail: "The engine stopped answering. Restarting it…" });
-        logEvent(agentId, "warn", "Engine wasn't answering; restarting it and trying again");
-      }
-      if (!(await healEngine(port))) throw new Error(`${e}\nThe engine couldn't be restarted. Check Logs → Engine output (often: not enough GPU memory; try a smaller context size).`);
-      return withEngine(port, onWait, call);
+  try {
+    return await withEngine(port, onWait, call);
+  } catch (e) {
+    if (!port || !unreachable(e)) throw e;
+    if (agentId) {
+      setStatus(agentId, { detail: "The engine stopped answering. Restarting it…" });
+      logEvent(agentId, "warn", "Engine wasn't answering; restarting it and trying again");
     }
+    if (!(await healEngine(port))) throw new Error(`${e}\nThe engine couldn't be restarted. Check Logs → Engine output (often: not enough GPU memory; try a smaller context size).`);
+    return withEngine(port, onWait, call);
   }
 }
 
@@ -1991,7 +2002,7 @@ async function waitForEngine(cfg, agentId, task) {
 const deltaHandlers = {};
 listen("chat-delta", (ev) => deltaHandlers[ev.payload.req_id]?.(ev.payload));
 let reqCounter = 0;
-async function chatLive(cfg, body, view, agentId) {
+async function chatOnce(cfg, body, view, agentId) {
   if (!settings.streaming) return engineChat(cfg, agentId, () => invoke("chat", { body, endpoint: cfg.endpoint, port: cfg.port || null }));
   const reqId = `${agentId}-${Date.now()}-${++reqCounter}`;
   let text = "";

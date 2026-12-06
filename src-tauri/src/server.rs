@@ -398,6 +398,15 @@ pub async fn chat_stream(
                 break 'outer;
             }
             let Ok(ev) = serde_json::from_str::<Value>(data) else { continue };
+            // A mid-stream error (e.g. the server failing to parse the model's tool-call JSON)
+            // arrives as an error object; surface it instead of silently ending the stream.
+            if let Some(err) = ev.get("error") {
+                let msg = err
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("unknown engine error");
+                return Err(format!("Engine error (stream): {msg}"));
+            }
             if let Some(t) = ev.get("timings") {
                 timings = t.clone();
             }
