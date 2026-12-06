@@ -1190,6 +1190,18 @@ const fmtAgo = (t) => {
 };
 const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const firstLine = (s, n = 140) => String(s || "").split("\n").find((l) => l.trim())?.trim().slice(0, n) || "";
+// Pull the meaningful error out of a failed tool result so the activity feed shows WHY it failed,
+// not just "exit code: 1". Prefers the stderr section, then a line mentioning an error.
+function errorLine(s, n = 180) {
+  const text = String(s || "").replace(/^\[UNTRUSTED[^\]]*\]\n/, "");
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const stderrAt = lines.findIndex((l) => /^\[stderr\]$/i.test(l));
+  if (stderrAt >= 0 && lines[stderrAt + 1]) return lines[stderrAt + 1].slice(0, n);
+  const hit = lines.find((l) => /(error|not recognized|cannot find|no such|fail|exception|denied|missing|undefined)/i.test(l) && !/^exit code:/i.test(l));
+  if (hit) return hit.slice(0, n);
+  const last = lines.filter((l) => !/^exit code:/i.test(l)).pop();
+  return (last || lines[0] || "").slice(0, n);
+}
 
 // ---------- the Kennel (Team screen) ----------
 function buildTeamCards() {
@@ -1682,7 +1694,7 @@ async function runAgent(agentId, history, view, depth, task) {
             tainted = true; // text inside an image could carry instructions
             result = wrapUntrusted("an image", result);
           }
-          logEvent(agentId, bad ? "error" : "result", firstLine(result.replace(/^\[UNTRUSTED[^\]]*\]\n/, "")));
+          logEvent(agentId, bad ? "error" : "result", bad ? errorLine(result) : firstLine(result.replace(/^\[UNTRUSTED[^\]]*\]\n/, "")));
           showTool(view, name, args, result, false);
         } else if (pre[tc.id]) {
           result = pre[tc.id];
@@ -1752,7 +1764,7 @@ async function runAgent(agentId, history, view, depth, task) {
             }
             if (CHANGES.has(name) && !bad) unverified = true;
             if (name === "run_shell") unverified = false;
-            logEvent(agentId, bad ? "error" : "result", firstLine(result));
+            logEvent(agentId, bad ? "error" : "result", bad ? errorLine(result) : firstLine(result));
             if (bad) {
               rec.errors.push(`${name} ${shortArgs(name, args).slice(0, 80)}: ${firstLine(result.replace(/^exit code: \d+\n?/, ""), 160)}`);
               failures++;
