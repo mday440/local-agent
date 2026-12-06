@@ -88,7 +88,7 @@ fn real_path(p: &Path) -> PathBuf {
     base
 }
 
-fn resolve(workspace: &str, input: &str, restrict: bool) -> Result<PathBuf, String> {
+fn resolve(workspace: &str, input: &str, restrict: bool, extra: &[String]) -> Result<PathBuf, String> {
     let ws = PathBuf::from(workspace);
     let given = Path::new(input.trim());
     let full = if given.is_absolute() {
@@ -101,21 +101,32 @@ fn resolve(workspace: &str, input: &str, restrict: bool) -> Result<PathBuf, Stri
     };
     let full = normalize(&full);
     if restrict {
-        if workspace.trim().is_empty() {
+        // Allowed roots: the primary workspace plus any extra folders the user added.
+        let mut allowed: Vec<PathBuf> = Vec::new();
+        if !workspace.trim().is_empty() {
+            if let Ok(p) = ws.canonicalize() {
+                allowed.push(plain(p));
+            }
+        }
+        for f in extra {
+            if f.trim().is_empty() {
+                continue;
+            }
+            if let Ok(p) = PathBuf::from(f).canonicalize() {
+                allowed.push(plain(p));
+            }
+        }
+        if allowed.is_empty() {
             return Err("No workspace folder is set. Pick one in Settings.".into());
         }
-        let ws_real = ws
-            .canonicalize()
-            .map(plain)
-            .map_err(|e| format!("Workspace folder problem: {e}"))?;
         let target = real_path(&full);
-        if !target.starts_with(&ws_real) {
-            return Err(format!(
-                "Blocked: {} is outside the workspace folder. Turn off \"Restrict to workspace\" in Settings to allow this.",
-                full.display()
-            ));
+        if allowed.iter().any(|a| target.starts_with(a)) {
+            return Ok(target);
         }
-        return Ok(target);
+        return Err(format!(
+            "Blocked: {} is outside the workspace and the allowed folders. Add its folder under Settings \u{2192} Folders, or turn off \"Restrict to workspace\".",
+            full.display()
+        ));
     }
     Ok(full)
 }
@@ -270,9 +281,10 @@ async fn headless_browser(extra: &[&str]) -> Result<String, String> {
 
 /// Reads an image for the vision model, as a data URL.
 #[tauri::command]
-pub fn read_image(workspace: String, path: String, restrict: bool) -> Result<String, String> {
+pub fn read_image(workspace: String, path: String, restrict: bool, extra_folders: Option<Vec<String>>) -> Result<String, String> {
     use base64::Engine as _;
-    let p = resolve(&workspace, &path, restrict)?;
+    let extra = extra_folders.unwrap_or_default();
+    let p = resolve(&workspace, &path, restrict, &extra)?;
     let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
     let mime = match ext.as_str() {
         "png" => "image/png",
@@ -326,10 +338,10 @@ fn parse_ddg(html: &str) -> Vec<(String, String, String)> {
     out
 }
 
-async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Result<String, String> {
+async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool, extra: &[String]) -> Result<String, String> {
     match name {
         "list_dir" => {
-            let path = resolve(workspace, args.get("path").and_then(|v| v.as_str()).unwrap_or("."), restrict)?;
+            let path = resolve(workspace, args.get("path").and_then(|v| v.as_str()).unwrap_or("."), restrict, extra)?;
             let mut lines = Vec::new();
             let entries = std::fs::read_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             for e in entries.flatten().take(500) {
@@ -347,12 +359,12 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             Ok(format!("{}\n{}", path.display(), lines.join("\n")))
         }
         "read_file" => {
-            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            let path = resolve(workspace, arg(args, "path")?, restrict, extra)?;
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             Ok(truncate(String::from_utf8_lossy(&bytes).to_string(), 50_000))
         }
         "write_file" => {
-            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            let path = resolve(workspace, arg(args, "path")?, restrict, extra)?;
             let content = arg(args, "content")?;
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -361,7 +373,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             Ok(format!("Wrote {} bytes to {}", content.len(), path.display()))
         }
         "edit_file" => {
-            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            let path = resolve(workspace, arg(args, "path")?, restrict, extra)?;
             let old = arg(args, "old_text")?;
             let new = args.get("new_text").and_then(|v| v.as_str()).unwrap_or("");
             let all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -391,7 +403,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
         }
         "search_files" => {
             let pattern = arg(args, "pattern")?;
-            let root = resolve(workspace, args.get("path").and_then(|v| v.as_str()).unwrap_or("."), restrict)?;
+            let root = resolve(workspace, args.get("path").and_then(|v| v.as_str()).unwrap_or("."), restrict, extra)?;
             let ext = args.get("file_ext").and_then(|v| v.as_str()).map(|s| s.trim_start_matches('.').to_lowercase());
             let re = regex::RegexBuilder::new(pattern)
                 .case_insensitive(true)
@@ -473,7 +485,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
         }
         "project_map" => {
             let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-            let root = resolve(workspace, path, restrict)?;
+            let root = resolve(workspace, path, restrict, extra)?;
             if !root.is_dir() {
                 return Err(format!("{} is not a folder", root.display()));
             }
@@ -553,7 +565,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             let mut cmd = tokio::process::Command::new(&exe);
             cmd.arg("-b");
             if let Some(blend) = args.get("blend_file").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
-                cmd.arg(resolve(workspace, blend, restrict)?);
+                cmd.arg(resolve(workspace, blend, restrict, extra)?);
             }
             cmd.arg("--python-exit-code").arg("1").arg("--python").arg(&file).current_dir(&ws).kill_on_drop(true);
             #[cfg(windows)]
@@ -615,7 +627,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             if !(url.starts_with("http://") || url.starts_with("https://")) {
                 return Err("URL must start with http:// or https://".into());
             }
-            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            let path = resolve(workspace, arg(args, "path")?, restrict, extra)?;
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
@@ -645,7 +657,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
             Ok(format!("Downloaded {} bytes to {}", n, path.display()))
         }
         "delete_path" => {
-            let path = resolve(workspace, arg(args, "path")?, restrict)?;
+            let path = resolve(workspace, arg(args, "path")?, restrict, extra)?;
             if restrict {
                 let ws_real = PathBuf::from(workspace).canonicalize().map(plain).map_err(|e| e.to_string())?;
                 if path == ws_real {
@@ -735,13 +747,15 @@ pub async fn run_tool(
     args: Value,
     workspace: String,
     restrict: bool,
+    extra_folders: Option<Vec<String>>,
 ) -> Result<String, String> {
+    let extra = extra_folders.unwrap_or_default();
     let outcome = if ["system_snapshot", "security_baseline", "ai_audit"].contains(&name.as_str()) {
         crate::guardian::run(&app, &name, &args).await
     } else if name == "app" {
         crate::appcontrol::run(args.clone(), workspace.clone()).await
     } else {
-        exec(&name, &args, &workspace, restrict).await
+        exec(&name, &args, &workspace, restrict, &extra).await
     };
     let result = match outcome {
         Ok(s) => s,
@@ -840,8 +854,9 @@ pub fn build_map(root: &Path, max_chars: usize) -> String {
 
 /// The project map, as a tool for agents and for the automatic summary at the start of a task.
 #[tauri::command]
-pub fn project_map(workspace: String, path: Option<String>, max_chars: Option<usize>, restrict: Option<bool>) -> Result<String, String> {
-    let root = resolve(&workspace, path.as_deref().unwrap_or("."), restrict.unwrap_or(true))?;
+pub fn project_map(workspace: String, path: Option<String>, max_chars: Option<usize>, restrict: Option<bool>, extra_folders: Option<Vec<String>>) -> Result<String, String> {
+    let extra = extra_folders.unwrap_or_default();
+    let root = resolve(&workspace, path.as_deref().unwrap_or("."), restrict.unwrap_or(true), &extra)?;
     if !root.is_dir() {
         return Err(format!("{} is not a folder", root.display()));
     }

@@ -42,6 +42,7 @@ const store = {
 const settings = Object.assign(
   {
     workspace: "",
+    folders: [],
     restrict: true,
     approval: "risky",
     toolsOn: true,
@@ -668,7 +669,33 @@ function loadSettingsView() {
   $("streaming").checked = settings.streaming;
   $("appControlAny").checked = !!settings.appControlAny;
   $("agentsAtOnce").value = String(settings.agentsAtOnce || 2);
+  renderExtraFolders();
 }
+function renderExtraFolders() {
+  const box = $("extraFolders");
+  if (!box) return;
+  const folders = settings.folders || [];
+  box.innerHTML = folders.length ? "" : '<p class="hint">None added yet.</p>';
+  folders.forEach((f, i) => {
+    const row = document.createElement("div");
+    row.className = "model-item";
+    row.innerHTML = `<div style="word-break:break-all">${escapeHtml(f)}</div>`;
+    const del = document.createElement("button");
+    del.className = "btn ghost small danger";
+    del.textContent = "Remove";
+    del.onclick = () => { settings.folders.splice(i, 1); saveSettings(); renderExtraFolders(); };
+    row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+$("addFolder").addEventListener("click", async () => {
+  const p = await invoke("pick_folder");
+  if (!p) return;
+  settings.folders = settings.folders || [];
+  if (!settings.folders.includes(p) && p !== settings.workspace) settings.folders.push(p);
+  saveSettings();
+  renderExtraFolders();
+});
 $("autoCheckpoint").addEventListener("change", (e) => { settings.autoCheckpoint = e.target.checked; saveSettings(); });
 $("webGuard").addEventListener("change", (e) => { settings.webGuard = e.target.checked; saveSettings(); });
 $("streaming").addEventListener("change", (e) => { settings.streaming = e.target.checked; saveSettings(); });
@@ -1122,6 +1149,12 @@ $("startFresh").addEventListener("click", async () => {
   scheduleTeamRender();
 });
 
+// Re-run the agent's last task from the start, after it was stopped or hit an error.
+function retryRun(id) {
+  const s = status[id];
+  if (running.has(id) || !s.task) return;
+  startRun(id, s.task);
+}
 function resumeRun(id) {
   const s = status[id];
   if (running.has(id) || s.state !== "interrupted") return;
@@ -1171,6 +1204,7 @@ function buildTeamCards() {
         <input type="text" placeholder="${id === "lead" ? "Describe a mission for the team…" : "Give " + escapeHtml(d.name) + " a task…"}" data-f="input" aria-label="Task for ${escapeHtml(d.name)}" />
         <button class="btn small primary" data-f="go">Go</button>
         <button class="btn small primary hidden" data-f="resume">Resume</button>
+        <button class="btn small primary hidden" data-f="retry" title="Run the last task again from the start">Try again</button>
         ${id === "lead" ? '<button class="btn small ghost mic" data-f="mic" title="Speak a mission" aria-label="Speak a mission"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>' : ""}
         <button class="btn small ghost" data-f="stop">Stop</button>
         <button class="btn small ghost" data-f="open">Chat</button>
@@ -1212,6 +1246,7 @@ function buildTeamCards() {
     f("input").addEventListener("keydown", (e) => e.key === "Enter" && go());
     f("stop").onclick = () => stopRun(id);
     f("resume").onclick = () => resumeRun(id);
+    f("retry").onclick = () => retryRun(id);
     if (f("mic")) f("mic").onclick = (e) => toggleRecording(e.currentTarget, (t) => { f("input").value = (f("input").value + " " + t).trim(); f("input").focus(); });
     f("open").onclick = () => {
       settings.currentAgent = id;
@@ -1257,6 +1292,7 @@ function renderTeam() {
     f("badge").className = "badge " + (isBusy ? s.state : ["error", "done", "interrupted"].includes(s.state) ? s.state : "idle");
     f("badge").textContent = isBusy || ["done", "error", "stopped", "interrupted"].includes(s.state) ? STATE_LABEL[s.state] : "Napping";
     f("resume").classList.toggle("hidden", s.state !== "interrupted" || running.has(id));
+    f("retry").classList.toggle("hidden", running.has(id) || !s.task || !["stopped", "error"].includes(s.state));
     f("bubble").textContent = bubbleText(id);
     const lessons = lessonCounts[id] || 0;
     f("lessons").textContent = lessons ? `${lessons} lesson${lessons > 1 ? "s" : ""} learned` : "";
@@ -1448,7 +1484,7 @@ function systemPrompt(cfg, lessons, extra = {}) {
     : "";
   const team = extra.team?.trim() ? `\n\nTeam memory (shared by all agents):\n${extra.team.trim().slice(-2500)}` : "";
   const map = extra.map ? `\n\nProject map of the workspace (taken at the start of this task; may change as you work):\n${extra.map}` : "";
-  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC. ${identityLine(cfg)}\n${ENV_NOTE}\nWorkspace folder: ${settings.workspace || "(none set; ask the user to pick one in Settings)"}\nToday's date: ${new Date().toDateString()}${learned}${team}${map}${typeof kbPromptLine === "function" ? kbPromptLine() : ""}`;
+  return `${cfg.prompt}\n\nYou are part of Shiba10G, a team of AI agents running on the user's own PC. ${identityLine(cfg)}\n${ENV_NOTE}\nWorkspace folder (new files and undo points go here): ${settings.workspace || "(none set; ask the user to pick one in Settings)"}${(settings.folders && settings.folders.length) ? "\nOther folders you can read and work in — use their full paths: " + settings.folders.join(", ") : ""}\nToday's date: ${new Date().toDateString()}${learned}${team}${map}${typeof kbPromptLine === "function" ? kbPromptLine() : ""}`;
 }
 
 const CHANGES = new Set(["write_file", "edit_file", "delete_path"]);
@@ -1473,7 +1509,7 @@ async function runAgent(agentId, history, view, depth, task) {
   const extra = { team: await loadLessons("team") };
   await refreshKbTopics().catch(() => {});
   if (["code", "build", "security", "qa", "docs"].includes(agentId) && settings.workspace) {
-    extra.map = await invoke("project_map", { workspace: settings.workspace, path: null, maxChars: 3500, restrict: false }).catch(() => "");
+    extra.map = await invoke("project_map", { workspace: settings.workspace, path: null, maxChars: 3500, restrict: false, extraFolders: settings.folders || [] }).catch(() => "");
   }
   const rec = { task, steps: 0, errors: [], tools: [], final: "", outcome: "done" };
   const callCounts = {};
@@ -1707,7 +1743,7 @@ async function runAgent(agentId, history, view, depth, task) {
               : args;
             result = mcp
               ? await invoke("mcp_call", { server: mcp.server, tool: mcp.tool, arguments: args })
-              : await invoke("run_tool", { name, args: callArgs, workspace: settings.workspace, restrict: settings.restrict });
+              : await invoke("run_tool", { name, args: callArgs, workspace: settings.workspace, restrict: settings.restrict, extraFolders: settings.folders || [] });
             if (name === "ai_audit") result += "\n\n" + appSafetyReport();
             const bad = failed(name, result);
             if ((UNTRUSTED.has(name) || (mcp && !mcp.trusted)) && !bad) {
@@ -1813,7 +1849,7 @@ async function lookAtImage(args) {
   const k = visionEngine();
   if (!k) return "ERROR: No vision model is running. On the Models tab, download Gemma 3 4B Vision and start it on the second engine with its vision file (mmproj) selected.";
   try {
-    const url = await invoke("read_image", { workspace: settings.workspace, path: String(args.path || ""), restrict: settings.restrict });
+    const url = await invoke("read_image", { workspace: settings.workspace, path: String(args.path || ""), restrict: settings.restrict, extraFolders: settings.folders || [] });
     const resp = await withEngine(ENGINES[k].port, null, () => invoke("chat", {
       port: ENGINES[k].port,
       body: {

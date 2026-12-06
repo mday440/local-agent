@@ -243,6 +243,10 @@
           </div>
           <label class="toggle"><input type="checkbox" id="restrict" checked /> Restrict file tools to the workspace folder</label>
           <p class="hint">Shell commands start in the workspace but can reach anything your Windows account can. Approvals below are your safety net.</p>
+          <h4 style="margin:14px 0 6px">Other folders the agents can use</h4>
+          <p class="hint">Add your other projects (e.g. your SNEAK app) so agents can read and work in them too, without turning off the restriction above. The workspace above is still where new files and undo points go.</p>
+          <div id="extraFolders" class="stack"></div>
+          <div class="row"><button class="btn ghost" id="addFolder">Add folder…</button></div>
         </div>
         <div class="card">
           <h3>Undo points</h3>
