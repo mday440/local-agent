@@ -942,7 +942,14 @@ function restoreStatus() {
     const s = saved[id];
     if (!s) continue;
     const wasBusy = s.running || BUSY_STATES.includes(s.state);
-    Object.assign(status[id], s, wasBusy ? { state: "interrupted", detail: "Interrupted when Shiba10G closed", endedAt: Date.now() } : {});
+    // Work the Lead handed out is resumed by resuming the Lead, not piece by piece.
+    const lastStart = [...(s.events || [])].reverse().find((e) => e.kind === "start");
+    const fromLead = id !== "lead" && (s.fromLead || /^Task from Lead/.test(lastStart?.text || ""));
+    const pending = wasBusy || s.state === "interrupted";
+    const patch = !pending ? {}
+      : fromLead ? { state: "stopped", detail: "Was helping the Lead when the app closed; resume the Lead to continue", endedAt: s.endedAt || Date.now() }
+      : { state: "interrupted", detail: "Interrupted when Shiba10G closed", endedAt: s.endedAt || Date.now() };
+    Object.assign(status[id], s, patch);
     delete status[id].running;
   }
 }
@@ -1269,10 +1276,9 @@ async function runAgent(agentId, history, view, depth, task) {
   const root = view.root;
   stopFlags[agentId] = false;
   const stopped = () => stopFlags[root] || stopFlags[agentId];
-  if (!cfg.endpoint && !engineOk(cfg.engine))
-    throw new Error(`The ${cfg.engine === "second" ? "second" : "main"} engine isn't ready. Start it on the Models tab (or change ${cfg.name}'s model on the Agents tab).`);
+  if (!cfg.endpoint && !engineOk(cfg.engine)) await waitForEngine(cfg, agentId, task);
   running.add(agentId);
-  setStatus(agentId, { state: "thinking", task, detail: "Reading the task…", step: 0, maxSteps: cfg.maxSteps, startedAt: Date.now(), endedAt: 0, ...(agentId === "lead" ? { trail: [] } : {}) });
+  setStatus(agentId, { state: "thinking", task, fromLead: depth > 0, detail: "Reading the task…", step: 0, maxSteps: cfg.maxSteps, startedAt: Date.now(), endedAt: 0, ...(agentId === "lead" ? { trail: [] } : {}) });
   logEvent(agentId, "start", depth ? `Task from Lead: ${task}` : `Task: ${task}`);
   const lessons = await loadLessons(agentId);
   const extra = { team: await loadLessons("team") };
@@ -1640,6 +1646,29 @@ async function engineChat(cfg, agentId, call) {
   }
 }
 
+/** Waits (up to 3 minutes) for a built-in engine that's loading, starting it if it isn't running. */
+async function waitForEngine(cfg, agentId, task) {
+  const k = cfg.engine;
+  setStatus(agentId, { state: "thinking", task, detail: "Waiting for the engine to finish loading…" });
+  await pollEngine();
+  if (!engineState[k]?.running && settings.engines[k]?.model) {
+    setStatus(agentId, { detail: "Starting the engine…" });
+    try { await startEngine(k); } catch (e) { console.warn(e); }
+  }
+  for (let i = 0; i < 180 && !engineOk(k); i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if (i % 2 === 0) await pollEngine();
+    if (stopFlags[agentId]) throw new Error("Stopped while waiting for the engine.");
+  }
+  if (!engineOk(k)) {
+    throw new Error(
+      settings.engines[k]?.model
+        ? `The ${k} engine didn't finish loading. Check Logs → Engine output (often: not enough GPU memory; try a smaller context size on the Models tab).`
+        : `No model is set for the ${k} engine. Run the one-click setup on the Models tab, or pick a model there.`
+    );
+  }
+}
+
 // ---------- live typing ----------
 const deltaHandlers = {};
 listen("chat-delta", (ev) => deltaHandlers[ev.payload.req_id]?.(ev.payload));
@@ -1755,6 +1784,10 @@ async function startRun(id, text) {
     showFeedback(view, id);
   } catch (e) {
     showText(view, "error", String(e));
+    if (!running.has(id) && BUSY_STATES.includes(status[id].state)) {
+      setStatus(id, { state: "error", detail: String(e).replace(/^Error:\s*/, "").slice(0, 200), endedAt: Date.now() });
+      logEvent(id, "error", String(e));
+    }
   }
   const m = await missionEnd(id);
   const rec = lastRecord[id] || {};
