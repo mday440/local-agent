@@ -1484,6 +1484,7 @@ async function runAgent(agentId, history, view, depth, task) {
   let unverified = false; // changed files without running anything since
   let verifyNudged = false;
   let delegateNudged = false;
+  let fanoutNudged = false;
   let lastText = "";
   try {
     for (let step = 1; step <= cfg.maxSteps; step++) {
@@ -1538,6 +1539,19 @@ async function runAgent(agentId, history, view, depth, task) {
             "[Self-check] You described the work but didn't actually assign it — you wrote a plan in text instead of calling the delegate tool, so no agent has started. Now CALL the delegate tool for each agent that has a job: put several delegate calls in one reply (they run two at a time). Each call needs { agent, task } with the full task spelled out. Don't write the plan again as text; make the tool calls." });
           logEvent("lead", "warn", "Self-check: wrote a plan but didn't delegate — asked it to assign the tasks");
           showText(view, "note", "Self-check: the Lead wrote a plan without assigning it. Asking it to hand out the tasks.");
+          continue;
+        }
+        // Self-check: a team mission that only pulled in one or two agents. The user wants almost
+        // the whole team on each mission, so push the Lead to involve the rest where they fit.
+        const usedAgents = [...new Set(status.lead?.trail || [])];
+        if (agentId === "lead" && depth === 0 && settings.toolsOn && !fanoutNudged
+            && usedAgents.length >= 1 && usedAgents.length < 3 && step < cfg.maxSteps) {
+          fanoutNudged = true;
+          const rest = AGENT_ORDER.filter((x) => x !== "lead" && !usedAgents.includes(x));
+          history.push({ role: "user", content:
+            `[Self-check] This is a team mission but only ${usedAgents.map((x) => AGENT_DEFS[x].name).join(" and ")} worked on it. The rest of the team each have a role: ${rest.map((x) => `${AGENT_DEFS[x].name} (${AGENT_DEFS[x].blurb})`).join("; ")}. Give every agent that can contribute to THIS mission its own task now — put several delegate calls in one reply so they run in parallel. Skip an agent only if it genuinely has nothing to do here, and name which you skipped and why.` });
+          logEvent("lead", "warn", "Self-check: only one agent was used — asking the Lead to involve the team");
+          showText(view, "note", "Self-check: the mission used only part of the team. Asking the Lead to involve the rest.");
           continue;
         }
         rec.final = lastText;
