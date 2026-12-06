@@ -227,3 +227,21 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
     app.restart();
 }
+
+// ---------- first-launch setup ----------
+
+/// Creates (if needed) and returns Documents\Shiba10G Workspace.
+#[tauri::command]
+pub fn default_workspace(app: AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
+    let ws = docs.join("Shiba10G Workspace");
+    std::fs::create_dir_all(&ws).map_err(|e| e.to_string())?;
+    Ok(ws.to_string_lossy().to_string())
+}
+
+/// Free space (bytes) on the drive that holds the models folder.
+#[tauri::command]
+pub fn free_space(app: AppHandle) -> Result<u64, String> {
+    fs2::available_space(crate::models::models_dir(&app)).map_err(|e| e.to_string())
+}

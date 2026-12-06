@@ -165,6 +165,8 @@ pub fn run() {
             extras::autostart_set,
             extras::update_check,
             extras::update_install,
+            extras::default_workspace,
+            extras::free_space,
             tools::project_map,
             tools::read_image,
             checkpoints::checkpoint_create,

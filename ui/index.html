@@ -154,6 +154,7 @@
     <section class="view" id="view-models">
       <header class="topbar"><h1>Models</h1></header>
       <div class="scroll">
+        <div class="row"><button class="btn" id="rerunSetup">Run one-click setup</button><span class="hint">Downloads a recommended set of models and configures the engines.</span></div>
         <div id="engineCards" class="stack"></div>
 
         <div class="card">
@@ -284,12 +285,55 @@
     </div>
   </div>
 
+  <div class="setup hidden" id="setup" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+    <div class="setup-card">
+      <div class="setup-head">
+        <div class="pup pup-lg" style="--agent:#f0892f" id="setupPup"></div>
+        <div>
+          <h2 id="setupTitle">Welcome to Shiba10G</h2>
+          <p class="hint">One click downloads the AI models, sets up the engines and gets the Kennel ready.</p>
+        </div>
+      </div>
+
+      <div data-step="choose">
+        <div class="packs" id="setupPacks"></div>
+        <div class="row">
+          <div class="grow"><div class="eyebrow">Workspace (where agents work)</div><div id="setupWorkspace" class="ws-path"></div></div>
+          <button class="btn ghost small" id="setupChangeWs">Change…</button>
+        </div>
+        <p class="hint" id="setupSpace"></p>
+        <div class="row end">
+          <button class="btn ghost" id="setupSkip">Skip, I'll set it up myself</button>
+          <button class="btn primary" id="setupGo">Set everything up</button>
+        </div>
+      </div>
+
+      <div data-step="work" class="hidden">
+        <div class="bar overall"><div class="fill" id="setupOverall"></div></div>
+        <div id="setupItems" class="setup-items"></div>
+        <p class="hint" id="setupWorkMsg">Downloading. You can keep using your PC; this window can stay open in the background.</p>
+        <div class="row end">
+          <button class="btn ghost" id="setupCancelBtn">Cancel</button>
+          <button class="btn primary hidden" id="setupRetry">Try again</button>
+        </div>
+      </div>
+
+      <div data-step="done" class="hidden">
+        <h3>All set.</h3>
+        <ul id="setupSummary" class="setup-summary"></ul>
+        <p class="hint">Engines start automatically every time you open Shiba10G.</p>
+        <div class="row end"><button class="btn primary" id="setupDoneBtn">Go to the Kennel</button></div>
+      </div>
+    </div>
+  </div>
+
   <script src="avatars.js"></script>
   <script src="agents.js"></script>
   <script src="app.js"></script>
   <script src="mcp.js"></script>
   <script src="extras.js"></script>
   <script src="missions.js"></script>
+  <script src="setup.js"></script>
   <script src="boot.js"></script>
 </body>
 </html>

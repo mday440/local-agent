@@ -13,7 +13,11 @@
     const info = await invoke("app_info");
     $("appVersion").textContent = "v" + info.appVersion;
   } catch {}
-  refreshModels();
+  await refreshModels();
+  $("setupPup").innerHTML = shibaSvg("lead", false);
+  $("rerunSetup").onclick = openSetup;
+  if (!settings.setupDone) openSetup();
+  else autoStartEngines();
   pollEngine();
   refreshCheckpoints();
   startEnabledMcp();

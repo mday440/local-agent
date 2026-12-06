@@ -1,6 +1,6 @@
 [package]
 name = "local-agent"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local AI agent that runs its own model on your GPU"
 authors = ["mday440"]
 edition = "2021"
@@ -26,6 +26,7 @@ futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 regex = "1"
 base64 = "0.22"
+fs2 = "0.4"
 
 [profile.release]
 strip = true

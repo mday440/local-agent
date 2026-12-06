@@ -58,9 +58,9 @@ Tag a version (`v0.1.0`) to also publish it as a Release.
 
 ## First run
 
-1. **Models** tab → download *Qwen3 8B* (about 5 GB) → **Start**. Wait for the green dot.
-2. **Settings** → pick a workspace folder.
-3. **Team** tab: give the Lead a task, or any agent its own task.
+The first time Shiba10G opens, a setup screen does everything in one click: it downloads the models (Essentials ~5 GB, **Recommended ~9 GB**, or Everything ~14 GB), creates `Documents\Shiba10G Workspace`, sets up the engines and starts them. After that, the engines start automatically every time the app opens. To run it again: **Models → Run one-click setup**.
+
+(The models aren't inside the installer: Windows installers and GitHub files are limited to about 2 GB, and the models are 5–14 GB.)
 
 ## Where things live
 
