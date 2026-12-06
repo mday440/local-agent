@@ -953,6 +953,27 @@ function restoreStatus() {
     delete status[id].running;
   }
 }
+function freshStatus() {
+  return { state: "idle", task: "", detail: "", say: "", step: 0, maxSteps: 0, startedAt: 0, endedAt: 0, events: [], trail: [] };
+}
+$("startFresh").addEventListener("click", async () => {
+  if (running.size) return alertBox("Some agents are still working. Stop them first (Stop on their cards), then start fresh.");
+  const ok = await askConfirm(
+    "Start fresh?",
+    "Clears the Kennel and every agent's chat",
+    "Clears every agent's activity log, status, handoff trail and chat conversation.\n\nKept: what each agent has learned, team memory, mission history (Missions tab) and undo points."
+  );
+  if (!ok) return;
+  for (const id of AGENT_ORDER) {
+    status[id] = freshStatus();
+    histories[id] = [];
+  }
+  saveHistories();
+  store.set("status", {});
+  renderHistory();
+  scheduleTeamRender();
+});
+
 function resumeRun(id) {
   const s = status[id];
   if (running.has(id) || s.state !== "interrupted") return;
