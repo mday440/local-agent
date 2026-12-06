@@ -787,7 +787,7 @@ async function addLessons(id, lessons, tag) {
 async function consolidateLessons(id) {
   const cfg = agentCfg(id);
   const text = await loadLessons(id);
-  const resp = await invoke("chat", {
+  const resp = await engineChat(cfg, null, () => invoke("chat", {
     endpoint: cfg.endpoint,
     port: cfg.port,
     body: {
@@ -802,7 +802,7 @@ async function consolidateLessons(id) {
         },
       ],
     },
-  });
+  }));
   const out = splitThinking(resp.choices?.[0]?.message?.content).clean;
   const kept = out.split("\n").filter((l) => l.startsWith("- "));
   if (kept.length >= 5) {
@@ -872,7 +872,7 @@ async function reflect(id, rec, feedback) {
       `Final answer: ${rec.final.slice(0, 1200)}`,
       feedback ? `USER FEEDBACK (most important): ${feedback}` : "",
     ].join("\n").slice(0, 7000);
-    const resp = await invoke("chat", {
+    const resp = await engineChat(cfg, null, () => invoke("chat", {
       endpoint: cfg.endpoint,
       port: cfg.port,
       body: {
@@ -893,7 +893,7 @@ async function reflect(id, rec, feedback) {
           },
         ],
       },
-    });
+    }));
     const text = splitThinking(resp.choices?.[0]?.message?.content).clean;
     const lines = text.split("\n").filter((l) => /^\s*[-*]\s+/.test(l)).slice(0, 3);
     const saved = await addLessons(id, lines, feedback ? "user feedback" : "");
@@ -1337,7 +1337,12 @@ async function runAgent(agentId, history, view, depth, task) {
 
       // Several independent handoffs in one reply run at the same time.
       const pre = {};
-      const delegates = msg.tool_calls.filter((tc) => tc.function?.name === "delegate");
+      const MAX_HANDOFFS = 3;
+      const allDelegates = msg.tool_calls.filter((tc) => tc.function?.name === "delegate");
+      for (const tc of allDelegates.slice(MAX_HANDOFFS)) {
+        pre[tc.id] = `NOT RUN: at most ${MAX_HANDOFFS} handoffs per step. Finish these first; hand out more only if the user's request still needs it.`;
+      }
+      const delegates = allDelegates.slice(0, MAX_HANDOFFS);
       if (delegates.length > 1) {
         const jobs = [];
         const claimed = new Set();
@@ -1350,15 +1355,21 @@ async function runAgent(agentId, history, view, depth, task) {
           status[agentId].trail.push(target);
           logEvent(agentId, "tool", `→ ${AGENT_DEFS[target].name}: ${args.task}`);
           const sub = showDelegation(view, target, args.task);
-          jobs.push(
+          jobs.push(() =>
             runAgent(target, [{ role: "user", content: args.task }], sub, depth + 1, args.task)
               .then((r) => (pre[tc.id] = `${AGENT_DEFS[target].name} agent report:\n${r || "(no report)"}`))
               .catch((e) => (pre[tc.id] = `ERROR from ${target} agent: ${e}`))
           );
         }
         if (jobs.length) {
-          setStatus(agentId, { state: "delegating", detail: `${jobs.length} agents working at once` });
-          await Promise.all(jobs);
+          // Run only as many at once as the engines can actually serve; the rest wait their turn.
+          const ports = new Set(jobs.length ? [...claimed].map((t) => agentCfg(t).port || `remote-${t}`) : []);
+          let capacity = 0;
+          for (const p of ports) capacity += typeof p === "number" ? Math.max(1, settings.engines[engineOfPort(p)]?.slots || 1) : 2;
+          const limit = Math.max(1, Math.min(capacity, jobs.length));
+          setStatus(agentId, { state: "delegating", detail: limit > 1 ? `${jobs.length} agents working, ${limit} at a time` : `${jobs.length} agents working one after another` });
+          const queue = [...jobs];
+          await Promise.all(Array.from({ length: limit }, async () => { while (queue.length) await queue.shift()(); }));
           logEvent(agentId, "result", `${jobs.length} agents reported back`);
         }
       }
@@ -1541,7 +1552,7 @@ async function lookAtImage(args) {
   if (!k) return "ERROR: No vision model is running. On the Models tab, download Gemma 3 4B Vision and start it on the second engine with its vision file (mmproj) selected.";
   try {
     const url = await invoke("read_image", { workspace: settings.workspace, path: String(args.path || ""), restrict: settings.restrict });
-    const resp = await invoke("chat", {
+    const resp = await withEngine(ENGINES[k].port, null, () => invoke("chat", {
       port: ENGINES[k].port,
       body: {
         temperature: 0.2,
@@ -1551,10 +1562,81 @@ async function lookAtImage(args) {
           { type: "image_url", image_url: { url } },
         ] }],
       },
-    });
+    }));
     return splitThinking(resp.choices?.[0]?.message?.content).clean || "(the vision model gave no answer)";
   } catch (e) {
     return `ERROR: ${e}`;
+  }
+}
+
+// ---------- engine queue and self-healing ----------
+// Each built-in engine serves `slots` requests at a time; extra agents wait their turn here
+// instead of piling onto the engine (which caused timeouts and crashes).
+const engineQueues = {};
+const engineOfPort = (port) => Object.keys(ENGINES).find((k) => ENGINES[k].port === port) || null;
+async function withEngine(port, onWait, fn) {
+  const k = engineOfPort(port);
+  if (!k) return fn(); // outside servers manage their own load
+  const cap = Math.max(1, settings.engines[k].slots || 1);
+  const q = (engineQueues[port] ||= { active: 0, waiters: [] });
+  if (q.active >= cap) {
+    onWait?.(q.waiters.length + 1);
+    await new Promise((r) => q.waiters.push(r));
+  }
+  q.active++;
+  try {
+    return await fn();
+  } finally {
+    q.active--;
+    q.waiters.shift()?.();
+  }
+}
+async function startEngine(k) {
+  const c = settings.engines[k];
+  if (!c.model) throw new Error(`No model is set for the ${k} engine.`);
+  await invoke("start_server", {
+    engine: k,
+    modelPath: c.model,
+    ctx: c.ctx || 4096,
+    gpuLayers: c.gpuLayers ?? 99,
+    extraArgs: c.extraArgs || null,
+    opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed" },
+  });
+}
+let healing = null;
+/** If a built-in engine stopped answering, restart it and wait until it's ready. */
+async function healEngine(port) {
+  const k = engineOfPort(port);
+  if (!k) return false;
+  if (healing) return healing;
+  healing = (async () => {
+    await pollEngine();
+    if (!engineState[k]?.running) await startEngine(k);
+    for (let i = 0; i < 180; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      await pollEngine();
+      if (engineOk(k)) return true;
+      if (!engineState[k]?.running && engineState[k]?.exit_code != null) return false;
+    }
+    return false;
+  })().finally(() => setTimeout(() => (healing = null), 0));
+  return healing;
+}
+const unreachable = (e) => /not reachable|error sending request|connection (refused|reset|closed)|os error 10061/i.test(String(e));
+/** One chat call through the queue, restarting the engine once if it stopped. */
+async function engineChat(cfg, agentId, call) {
+  const port = cfg.port || null;
+  const onWait = (n) => agentId && setStatus(agentId, { detail: `Waiting for its turn on the engine (${n} ahead)…` });
+  try {
+    return await withEngine(port, onWait, call);
+  } catch (e) {
+    if (!port || !unreachable(e)) throw e;
+    if (agentId) {
+      setStatus(agentId, { detail: "The engine stopped answering. Restarting it…" });
+      logEvent(agentId, "warn", "Engine wasn't answering; restarting it and trying again");
+    }
+    if (!(await healEngine(port))) throw new Error(`${e}\nThe engine couldn't be restarted. Check Logs → Engine output (often: not enough GPU memory; try a smaller context size).`);
+    return withEngine(port, onWait, call);
   }
 }
 
@@ -1563,7 +1645,7 @@ const deltaHandlers = {};
 listen("chat-delta", (ev) => deltaHandlers[ev.payload.req_id]?.(ev.payload));
 let reqCounter = 0;
 async function chatLive(cfg, body, view, agentId) {
-  if (!settings.streaming) return invoke("chat", { body, endpoint: cfg.endpoint, port: cfg.port || null });
+  if (!settings.streaming) return engineChat(cfg, agentId, () => invoke("chat", { body, endpoint: cfg.endpoint, port: cfg.port || null }));
   const reqId = `${agentId}-${Date.now()}-${++reqCounter}`;
   let text = "";
   let el = null;
@@ -1587,7 +1669,7 @@ async function chatLive(cfg, body, view, agentId) {
     }
   };
   try {
-    return await invoke("chat_stream", { body, endpoint: cfg.endpoint, port: cfg.port || null, reqId });
+    return await engineChat(cfg, agentId, () => invoke("chat_stream", { body, endpoint: cfg.endpoint, port: cfg.port || null, reqId }));
   } finally {
     delete deltaHandlers[reqId];
     el?.remove(); // replaced by the final message

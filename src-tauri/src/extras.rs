@@ -230,12 +230,13 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
 
 // ---------- first-launch setup ----------
 
-/// Creates (if needed) and returns Documents\Shiba10G Workspace.
+/// Creates (if needed) and returns <home>\Shiba10G Workspace. Not under Documents,
+/// which OneDrive often syncs (syncing can lock files while agents work on them).
 #[tauri::command]
 pub fn default_workspace(app: AppHandle) -> Result<String, String> {
     use tauri::Manager;
-    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
-    let ws = docs.join("Shiba10G Workspace");
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let ws = home.join("Shiba10G Workspace");
     std::fs::create_dir_all(&ws).map_err(|e| e.to_string())?;
     Ok(ws.to_string_lossy().to_string())
 }

@@ -56,6 +56,17 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+/// Turns Windows "\\?\C:\..." (from canonicalize) back into a normal "C:\..." path.
+pub fn plain(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if !rest.starts_with("UNC") {
+            return PathBuf::from(rest.to_string());
+        }
+    }
+    p
+}
+
 /// Canonicalizes the deepest part of the path that exists, then adds the rest.
 /// Works for files that don't exist yet and follows symlinks/junctions.
 fn real_path(p: &Path) -> PathBuf {
@@ -70,7 +81,7 @@ fn real_path(p: &Path) -> PathBuf {
             None => break,
         }
     }
-    let mut base = existing.canonicalize().unwrap_or(existing);
+    let mut base = existing.canonicalize().map(plain).unwrap_or(existing);
     for name in rest.into_iter().rev() {
         base.push(name);
     }
@@ -95,6 +106,7 @@ fn resolve(workspace: &str, input: &str, restrict: bool) -> Result<PathBuf, Stri
         }
         let ws_real = ws
             .canonicalize()
+            .map(plain)
             .map_err(|e| format!("Workspace folder problem: {e}"))?;
         let target = real_path(&full);
         if !target.starts_with(&ws_real) {
@@ -498,7 +510,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool) -> Resu
         "delete_path" => {
             let path = resolve(workspace, arg(args, "path")?, restrict)?;
             if restrict {
-                let ws_real = PathBuf::from(workspace).canonicalize().map_err(|e| e.to_string())?;
+                let ws_real = PathBuf::from(workspace).canonicalize().map(plain).map_err(|e| e.to_string())?;
                 if path == ws_real {
                     return Err("Refusing to delete the workspace folder itself.".into());
                 }
@@ -716,5 +728,16 @@ mod split_tests {
     fn splits_quotes() {
         assert_eq!(super::split_args(r#"commit -m "fix the build" --quiet"#), vec!["commit", "-m", "fix the build", "--quiet"]);
         assert_eq!(super::split_args("log -n 5"), vec!["log", "-n", "5"]);
+    }
+}
+
+#[cfg(test)]
+mod plain_tests {
+    #[test]
+    fn strips_verbatim_prefix() {
+        use std::path::PathBuf;
+        assert_eq!(super::plain(PathBuf::from(r"\\?\C:\Users\a")), PathBuf::from(r"C:\Users\a"));
+        assert_eq!(super::plain(PathBuf::from(r"\\?\UNC\server\share")), PathBuf::from(r"\\?\UNC\server\share"));
+        assert_eq!(super::plain(PathBuf::from("/home/x")), PathBuf::from("/home/x"));
     }
 }
