@@ -1,5 +1,6 @@
 mod checkpoints;
 mod extras;
+mod guardian;
 mod mcp;
 mod models;
 mod server;

@@ -41,6 +41,7 @@ Each agent's data lives in `%APPDATA%\com.mday440.shiba10g\agents\<agent>\`: `le
 - **Browser and vision.** `browse_page` (JavaScript runs), `screenshot_page`, and `look_at_image` with a vision model so agents can check the UIs they build.
 - **git tool.** Read-only commands run freely; anything that changes the repo asks.
 - **QA and Docs agents.**
+- **Guardian (intrusion detection).** Read-only checks of listening ports, connections, processes, services, scheduled tasks, users, startup items, Defender, firewall, devices on your network and Windows security events. Compares against a known-good baseline, audits Shiba10G itself (engines local-only, model files untampered, suspicious agent commands), logs incidents and alerts your phone for high/critical findings. A nightly sweep is ready in Missions → Scheduled (off until you turn it on). Some Windows security events need the app to run as administrator.
 - **Alerts** to your iPhone (ntfy app) and Windows notifications when a mission finishes, fails or needs you.
 - **Voice.** Microphone buttons (speech-to-text runs locally with whisper.cpp) and optional spoken answers.
 - **Missions tab.** History with per-agent steps, tokens and timeline; scheduled missions; start with Windows.

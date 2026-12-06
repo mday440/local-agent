@@ -195,6 +195,44 @@ const TOOL_SCHEMAS = {
     description: "Run git in the workspace with the given arguments, e.g. 'status', 'diff', 'log -n 10 --oneline', 'add -A', 'commit -m \"message\"'. Read-only commands run without approval.",
     parameters: { type: "object", properties: { args: { type: "string" } }, required: ["args"] },
   },
+  system_snapshot: {
+    description: "Read-only security snapshot of this Windows PC. section: ports | connections | processes | services | tasks | users | startup | defender | firewall | network_devices | events. For network_devices, sweep:true pings the local subnet first so every device shows up.",
+    parameters: {
+      type: "object",
+      properties: {
+        section: { type: "string", enum: ["ports", "connections", "processes", "services", "tasks", "users", "startup", "defender", "firewall", "network_devices", "events"] },
+        sweep: { type: "boolean" },
+      },
+      required: ["section"],
+    },
+  },
+  security_baseline: {
+    description: "Compare a snapshot section against its saved known-good baseline (action \"diff\", default), or save the current state as the new baseline (action \"save\").",
+    parameters: {
+      type: "object",
+      properties: {
+        section: { type: "string", enum: ["ports", "connections", "processes", "services", "tasks", "users", "startup", "defender", "firewall", "network_devices"] },
+        action: { type: "string", enum: ["diff", "save"] },
+      },
+      required: ["section"],
+    },
+  },
+  ai_audit: {
+    description: "Audit Shiba10G itself: engine network exposure, model file fingerprints (tampering), recent agent tool calls, tool servers and safety settings. full_rehash:true re-verifies every model file (slower).",
+    parameters: { type: "object", properties: { full_rehash: { type: "boolean" } } },
+  },
+  raise_alert: {
+    description: "Record a security incident in Guardian's incident log and notify the user (phone alert for high and critical).",
+    parameters: {
+      type: "object",
+      properties: {
+        severity: { type: "string", enum: ["low", "medium", "high", "critical"] },
+        title: { type: "string" },
+        details: { type: "string", description: "What was found, the evidence, and what to do" },
+      },
+      required: ["severity", "title", "details"],
+    },
+  },
   project_map: {
     description:
       "Get a map of a project folder: its files and folders plus the main functions/classes in each code file (with line numbers). Use it before exploring a codebase file by file.",
@@ -210,7 +248,7 @@ const TOOL_SCHEMAS = {
     parameters: {
       type: "object",
       properties: {
-        agent: { type: "string", enum: ["research", "code", "build", "security", "qa", "docs"] },
+        agent: { type: "string", enum: ["research", "code", "build", "security", "qa", "docs", "guardian"] },
         task: { type: "string" },
       },
       required: ["agent", "task"],
@@ -1350,6 +1388,10 @@ async function runAgent(agentId, history, view, depth, task) {
           result = await recall(agentId, args.query || "");
           logEvent(agentId, "tool", `recall ${args.query || ""}`);
           showTool(view, name, args, result, false);
+        } else if (name === "raise_alert") {
+          result = await raiseAlert(args);
+          logEvent(agentId, args.severity === "high" || args.severity === "critical" ? "error" : "warn", `ALERT (${args.severity}): ${args.title}`);
+          showTool(view, name, args, result, false);
         } else if (name === "look_at_image") {
           setStatus(agentId, { state: "tool", detail: `looking at ${shortArgs(name, args).slice(0, 80)}` });
           logEvent(agentId, "tool", `look_at_image ${args.path || ""}`);
@@ -1367,7 +1409,7 @@ async function runAgent(agentId, history, view, depth, task) {
         } else if (name === "delegate") {
           const target = AGENT_DEFS[args.agent] && args.agent !== "lead" ? args.agent : null;
           if (!target || !args.task) {
-            result = "ERROR: delegate needs agent (research, code, build, security, qa or docs) and task.";
+            result = "ERROR: delegate needs agent (research, code, build, security, qa, docs or guardian) and task.";
             showTool(view, name, args, result, false);
           } else if (running.has(target)) {
             result = `ERROR: the ${target} agent is busy with another task. Wait for it or choose another agent.`;
@@ -1410,6 +1452,7 @@ async function runAgent(agentId, history, view, depth, task) {
             result = mcp
               ? await invoke("mcp_call", { server: mcp.server, tool: mcp.tool, arguments: args })
               : await invoke("run_tool", { name, args, workspace: settings.workspace, restrict: settings.restrict });
+            if (name === "ai_audit") result += "\n\n" + appSafetyReport();
             const bad = failed(name, result);
             if ((UNTRUSTED.has(name) || (mcp && !mcp.trusted)) && !bad) {
               tainted = true;
@@ -1462,6 +1505,30 @@ async function runAgent(agentId, history, view, depth, task) {
     running.delete(agentId);
     scheduleTeamRender();
   }
+}
+
+// ---------- Guardian helpers ----------
+async function raiseAlert(args) {
+  const sev = ["low", "medium", "high", "critical"].includes(args.severity) ? args.severity : "medium";
+  const line = `- [${new Date().toLocaleString()}] ${sev.toUpperCase()}: ${String(args.title || "").slice(0, 200)}\n  ${String(args.details || "").replace(/\n/g, "\n  ").slice(0, 2000)}\n`;
+  await invoke("agent_append", { agent: "guardian", name: "notes.md", content: line }).catch(() => {});
+  if (sev === "high" || sev === "critical" || A.onSecurity) {
+    notifyUser("security", `Guardian: ${sev.toUpperCase()} - ${String(args.title || "").slice(0, 80)}`, String(args.details || "").slice(0, 600));
+  }
+  return `Alert recorded (${sev})${sev === "high" || sev === "critical" ? " and sent to the user" : ""}.`;
+}
+function appSafetyReport() {
+  const lines = ["== Shiba10G safety settings =="];
+  lines.push(`Approvals: ${settings.approval === "none" ? "NEVER ASK (risky: agents can write, delete and run commands freely)" : settings.approval}`);
+  lines.push(`Web-content guard: ${settings.webGuard ? "on" : "OFF (risky: hidden instructions in web pages could trigger actions)"}`);
+  lines.push(`File tools restricted to workspace: ${settings.restrict ? "yes" : "NO"}`);
+  lines.push(`Workspace: ${settings.workspace || "(none)"}`);
+  const servers = settings.mcpServers || [];
+  lines.push(`Tool servers (MCP): ${servers.length ? "" : "none"}`);
+  for (const s of servers) lines.push(`  ${s.name}: ${s.command} ${s.args} | ${s.enabled ? "on" : "off"} | ${s.trusted ? "TRUSTED (no approvals)" : "untrusted"} | ${mcpLive[s.name]?.state || "stopped"}`);
+  const remote = AGENT_ORDER.filter((id) => settings.agents[id]?.url);
+  lines.push(`Agents using outside model servers: ${remote.length ? remote.map((id) => `${id} -> ${settings.agents[id].url}`).join(", ") : "none (all local)"}`);
+  return lines.join("\n");
 }
 
 // ---------- vision ----------

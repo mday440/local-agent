@@ -87,6 +87,15 @@ async function missionEnd(root) {
 
 // ---------- schedules ----------
 settings.schedules ||= [];
+// A nightly Guardian sweep is offered out of the box (off until you turn it on).
+if (!settings.guardianScheduleOffered) {
+  settings.schedules.push({
+    id: "guardian-nightly", agent: "guardian", time: "03:30", days: [0, 1, 2, 3, 4, 5, 6], enabled: false, lastRun: "",
+    task: "Nightly security sweep: compare every baseline section, check recent security events, run ai_audit, raise alerts for anything medium or higher, and save the report.",
+  });
+  settings.guardianScheduleOffered = true;
+  saveSettings();
+}
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function renderSchedules() {
   $("schedAgent").innerHTML = AGENT_ORDER.map((id) => `<option value="${id}">${escapeHtml(AGENT_DEFS[id].name)}</option>`).join("");

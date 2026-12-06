@@ -2,7 +2,7 @@
 
 // ---------- alerts ----------
 settings.alerts = Object.assign(
-  { ntfyTopic: "", ntfyServer: "", onDone: true, onApproval: true, onError: true, desktop: true },
+  { ntfyTopic: "", ntfyServer: "", onDone: true, onApproval: true, onError: true, onSecurity: false, desktop: true },
   settings.alerts || {}
 );
 const A = settings.alerts;
@@ -13,11 +13,12 @@ function loadAlertsView() {
   $("alertApproval").checked = A.onApproval;
   $("alertError").checked = A.onError;
   $("alertDesktop").checked = A.desktop;
+  $("alertSecurity").checked = A.onSecurity;
 }
 [["ntfyTopic", "ntfyTopic"], ["ntfyServer", "ntfyServer"]].forEach(([id, k]) =>
   $(id).addEventListener("change", (e) => { A[k] = e.target.value.trim(); saveSettings(); })
 );
-[["alertDone", "onDone"], ["alertApproval", "onApproval"], ["alertError", "onError"], ["alertDesktop", "desktop"]].forEach(([id, k]) =>
+[["alertSecurity", "onSecurity"], ["alertDone", "onDone"], ["alertApproval", "onApproval"], ["alertError", "onError"], ["alertDesktop", "desktop"]].forEach(([id, k]) =>
   $(id).addEventListener("change", (e) => { A[k] = e.target.checked; saveSettings(); })
 );
 $("ntfyTest").addEventListener("click", async () => {
@@ -31,13 +32,13 @@ $("ntfyTest").addEventListener("click", async () => {
 
 /** kind: "done" | "approval" | "error" */
 function notifyUser(kind, title, message) {
-  const want = { done: A.onDone, approval: A.onApproval, error: A.onError }[kind];
+  const want = { done: A.onDone, approval: A.onApproval, error: A.onError, security: true }[kind];
   if (!want) return;
   if (A.desktop && (document.hidden || !document.hasFocus())) invoke("desktop_notify", { title, body: message }).catch(() => {});
   if (A.ntfyTopic) {
     invoke("push_notify", {
       server: A.ntfyServer, topic: A.ntfyTopic, title, message: message.slice(0, 1000),
-      priority: kind === "approval" ? "high" : "default",
+      priority: kind === "approval" || kind === "security" ? "high" : "default",
     }).catch((e) => console.warn("push failed", e));
   }
 }

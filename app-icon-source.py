@@ -40,5 +40,6 @@ ACC = {
  "build": '<path d="M17 20 C17 8 47 8 47 20 Z" fill="#2dd4bf"/><rect x="13" y="19" width="38" height="4.5" rx="2" fill="#2dd4bf"/><rect x="30" y="9" width="4" height="10" rx="1.5" fill="#1f9e8e"/>',
  "qa": '<circle cx="49" cy="44" r="6.5" fill="rgba(163,230,53,0.18)" stroke="#a3e635" stroke-width="2.6"/><path d="M53.6 48.6 L59 54" stroke="#a3e635" stroke-width="3.4" stroke-linecap="round"/>',
  "docs": '<path d="M6 24 L20 8 L23 11 L9 27 Z" fill="#f472b6"/><path d="M6 24 L9 27 L4.5 28.5 Z" fill="#fbe9d4"/><path d="M20 8 L23 11 L24.5 9.5 L21.5 6.5 Z" fill="#9d4b7a"/>',
+ "guardian": '<circle cx="32" cy="59.5" r="5.2" fill="#a16207"/><path d="M32 55 L33.4 58.2 L36.8 58.4 L34.2 60.6 L35 64 L32 62.1 L29 64 L29.8 60.6 L27.2 58.4 L30.6 58.2 Z" fill="#facc15"/><path d="M13 22 Q32 8 51 22 L49 25 Q32 15 15 25 Z" fill="#facc15" opacity="0.9"/>',
  "security": '<path d="M45 40 L56 36 L58 45 C58 53 51 57 51 57 C51 57 45 53 45 45 Z" fill="#f87171" stroke="#1d1916" stroke-width="1"/>',
 }

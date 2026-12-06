@@ -587,7 +587,12 @@ pub async fn run_tool(
     workspace: String,
     restrict: bool,
 ) -> Result<String, String> {
-    let result = match exec(&name, &args, &workspace, restrict).await {
+    let outcome = if ["system_snapshot", "security_baseline", "ai_audit"].contains(&name.as_str()) {
+        crate::guardian::run(&app, &name, &args).await
+    } else {
+        exec(&name, &args, &workspace, restrict).await
+    };
+    let result = match outcome {
         Ok(s) => s,
         Err(e) => format!("ERROR: {e}"),
     };
