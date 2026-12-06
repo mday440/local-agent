@@ -1483,6 +1483,7 @@ async function runAgent(agentId, history, view, depth, task) {
   let tainted = false; // read untrusted (web) content during this task
   let unverified = false; // changed files without running anything since
   let verifyNudged = false;
+  let delegateNudged = false;
   let lastText = "";
   try {
     for (let step = 1; step <= cfg.maxSteps; step++) {
@@ -1525,6 +1526,18 @@ async function runAgent(agentId, history, view, depth, task) {
           history.push({ role: "user", content: nudge });
           logEvent(agentId, "warn", "Self-check: verifying before finishing");
           showText(view, "note", "Self-check: asked to verify its changes before finishing.");
+          continue;
+        }
+        // Self-check: the Lead wrote out task assignments as text but never called the delegate tool,
+        // so no agent actually got the work. Push it to use the tool.
+        const wroteAPlan = /\b(agent|delegate|task\b|assign|firmware|backend|build)\b/i.test(lastText) && lastText.length > 200;
+        if (agentId === "lead" && depth === 0 && settings.toolsOn && !delegateNudged
+            && (status.lead.trail || []).length === 0 && wroteAPlan && step < cfg.maxSteps) {
+          delegateNudged = true;
+          history.push({ role: "user", content:
+            "[Self-check] You described the work but didn't actually assign it — you wrote a plan in text instead of calling the delegate tool, so no agent has started. Now CALL the delegate tool for each agent that has a job: put several delegate calls in one reply (they run two at a time). Each call needs { agent, task } with the full task spelled out. Don't write the plan again as text; make the tool calls." });
+          logEvent("lead", "warn", "Self-check: wrote a plan but didn't delegate — asked it to assign the tasks");
+          showText(view, "note", "Self-check: the Lead wrote a plan without assigning it. Asking it to hand out the tasks.");
           continue;
         }
         rec.final = lastText;
