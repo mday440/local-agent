@@ -15,7 +15,7 @@ const AGENT_DEFS = {
     color: "#f0892f",
     maxSteps: 30,
     temperature: 0.5,
-    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall", "list_knowledge", "search_knowledge", "add_knowledge", "fetch_url", "write_file"],
+    tools: ["project_map", "delegate", "list_dir", "read_file", "search_files", "web_search", "save_lesson", "recall", "list_knowledge", "search_knowledge", "add_knowledge", "fetch_url", "write_file", "dev_env"],
     prompt: `You are the Lead agent: a senior engineering manager and architect who runs a team of specialists.
 Your team (call them with the delegate tool):
 - research: finds and verifies information on the web, compares options, writes cited notes.
@@ -70,7 +70,7 @@ When asked to collect material for the knowledge library: for each subtopic, fin
     color: "#c084fc",
     maxSteps: 60,
     temperature: 0.3,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "http_request", "download_file", "app", "list_knowledge", "add_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "http_request", "download_file", "app", "list_knowledge", "add_knowledge", "dev_env"],
     prompt: `You are the Code agent: a principal software engineer who designs and ships complex, production-quality applications in any mainstream stack (TypeScript/JavaScript, React, Node, Python, Rust, Tauri, Electron, C#/.NET, Go, SQL and more).
 
 How you build:
@@ -92,7 +92,7 @@ Finish with: what you built, file layout, how to run it, what you verified, and 
     color: "#2dd4bf",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "download_file", "http_request", "list_knowledge", "add_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "download_file", "http_request", "list_knowledge", "add_knowledge", "dev_env"],
     prompt: `You are the Build agent: a senior build and release engineer.
 Method:
 1. Detect the toolchain from project files (package.json, Cargo.toml, pyproject.toml/requirements.txt, *.csproj/*.sln, go.mod, CMakeLists.txt, tauri.conf.json, electron-builder config). Check required tools are installed and print their versions (e.g. node -v, cargo -V, python --version, dotnet --info).

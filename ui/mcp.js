@@ -1,6 +1,12 @@
 // MCP (Model Context Protocol) servers: plug ready-made tool packs into every agent.
 // Servers are configured on the Tools tab and started by the Rust side (stdio).
 
+// Build the filesystem-MCP args from the user's actual folders, each quoted (paths can contain spaces).
+function filesPresetArgs() {
+  const dirs = [settings.workspace, ...(settings.folders || [])].filter(Boolean);
+  const quoted = (dirs.length ? dirs : ["%USERPROFILE%\\Documents"]).map((d) => `"${d}"`).join(" ");
+  return `-y @modelcontextprotocol/server-filesystem ${quoted}`;
+}
 const MCP_PRESETS = [
   {
     name: "browser",
@@ -20,10 +26,10 @@ const MCP_PRESETS = [
   },
   {
     name: "files",
-    title: "Extra folders",
-    desc: "Lets agents read and write in more folders than the workspace. Edit the folder path before adding. Needs Node.js.",
+    title: "Extra folders (filesystem)",
+    desc: "Lets agents read and write via MCP in your workspace and the folders you added in Settings. Needs Node.js.",
     command: "npx",
-    args: "-y @modelcontextprotocol/server-filesystem C:\\Users\\YOU\\Documents",
+    args: "-y @modelcontextprotocol/server-filesystem",
     trusted: false,
   },
 ];
@@ -166,7 +172,7 @@ function renderToolsView() {
       b.onclick = () => {
         $("mcpName").value = p.name;
         $("mcpCommand").value = p.command;
-        $("mcpArgs").value = p.args;
+        $("mcpArgs").value = p.name === "files" ? filesPresetArgs() : p.args;
         $("mcpEnv").value = "";
         $("mcpTrusted").checked = p.trusted;
         $("mcpName").scrollIntoView({ behavior: "smooth", block: "center" });

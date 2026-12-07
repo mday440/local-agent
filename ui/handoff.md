@@ -140,6 +140,7 @@ Tools the AGENTS use while running a project (install on demand, per project):
 - **Python** for Python backends/scripts.
 - **Blender** for the Studio agent's 3D work (found automatically if installed).
 - **Git** for version control actions.
+- Agents can run the `dev_env` tool to see which of these are installed before building (avoids failing on a missing command like msbuild).
 
 ## 8. Troubleshooting & how known issues were fixed (read when the team gets stuck)
 
@@ -148,6 +149,7 @@ Tools the AGENTS use while running a project (install on demand, per project):
 - **"Blocked: … outside the workspace and the allowed folders" / can't use the USB drive (D:\).** With "Restrict to workspace" on, agents can only touch the workspace plus folders added under Settings → Other folders. Set the workspace to the drive, or add the drive there. Drive roots are handled correctly (a bare `D:` is normalized to `D:\`); the Blocked message lists the currently-allowed folders.
 - **A command failed but the feed only showed "exit code: 1".** Failed-command errors now show the real stderr/error line in the activity feed (`errorLine` in app.js). Read it to find the cause before retrying.
 - **Lead wrote a plan but didn't assign work, or used only one agent.** Self-checks nudge it to call the `delegate` tool and to involve the whole relevant team. If it persists, it is usually the model's tool-calling; prefer standard Qwen3-8B.
+- **Filesystem MCP preset failed with "Cannot access directory C:\\Users\\YOU\\Documents".** The preset had a placeholder path. FIXED: the "Extra folders (filesystem)" preset now fills in your real workspace and added folders (quoted) when you click "Use this". The built-in "Other folders" setting also covers this without MCP.
 - **A run was stopped or errored.** Each agent card has a "Try again" button that reruns its last task. The engine self-heals (restarts) if it stops answering.
 - **Lead investigates the target, finds it empty, and quits without delegating (for example: D: only has System Volume Information, nothing to do).** A build/create mission means an empty target is where to BUILD, not a reason to stop. FIXED: a self-check fires when the Lead finishes a build-type mission having delegated to nobody, and makes it assign the team.
 - **Nothing changes no matter what you ship / "the model didn't really change" / the same error survives updates.** Root cause: a previous `llama-server` was orphaned and kept LISTENING on the engine port, and the app's auto-start skipped launching its own engine when something already answered — so every new build talked to the stale engine (old flags, old model). FIXED: `start_server` now kills whatever holds the port first (`free_port`, Windows netstat+taskkill), and `autoStartEngines` always (re)starts via `startEngine` instead of reusing a live port. Also, `autoStartEngines` previously omitted the `jinja` flag, so boot always started WITH `--jinja` regardless of Reliable tool mode — now it routes through `startEngine`, which passes the flag. If you ever suspect a stale engine, fully quit the app (check Task Manager for stray `llama-server.exe`) and relaunch.

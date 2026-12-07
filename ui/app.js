@@ -154,6 +154,10 @@ const TOOL_SCHEMAS = {
     description: "Delete a file or folder (folders are deleted with everything inside).",
     parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
   },
+  dev_env: {
+    description: "Check which developer tools are installed on this PC (node, npm, dotnet, python, pip, git, cargo, rustc, cmake, go, java, msbuild) and their versions. Run this BEFORE building so you use a tool that exists (e.g. `dotnet build` when msbuild is missing) instead of failing.",
+    parameters: { type: "object", properties: {} },
+  },
   run_shell: {
     description: "Run a PowerShell command in the workspace folder and return its output and exit code.",
     parameters: {
