@@ -669,6 +669,7 @@ function loadSettingsView() {
   $("streaming").checked = settings.streaming;
   $("appControlAny").checked = !!settings.appControlAny;
   $("agentsAtOnce").value = String(settings.agentsAtOnce || 2);
+  $("clientTools").checked = clientToolsOn();
   renderExtraFolders();
 }
 function renderExtraFolders() {
@@ -700,6 +701,18 @@ $("autoCheckpoint").addEventListener("change", (e) => { settings.autoCheckpoint 
 $("webGuard").addEventListener("change", (e) => { settings.webGuard = e.target.checked; saveSettings(); });
 $("streaming").addEventListener("change", (e) => { settings.streaming = e.target.checked; saveSettings(); });
 $("agentsAtOnce").addEventListener("change", (e) => { settings.agentsAtOnce = Number(e.target.value) || 2; saveSettings(); });
+$("clientTools").addEventListener("change", async (e) => {
+  settings.clientTools = e.target.checked;
+  saveSettings();
+  // --jinja changes, so the main engine must restart to take effect.
+  if (settings.engines.main?.model && engineState.main?.running) {
+    const msg = $("clientToolsMsg");
+    if (msg) msg.textContent = "Restarting the engine…";
+    try { await invoke("stop_server", { engine: "main" }); await startEngine("main"); if (msg) msg.textContent = "Done."; }
+    catch (err) { if (msg) msg.textContent = String(err); }
+    pollEngine();
+  }
+});
 $("appControlAny").addEventListener("change", (e) => { settings.appControlAny = e.target.checked; saveSettings(); });
 $("pickWorkspace").addEventListener("click", async () => {
   const p = await invoke("pick_folder");
@@ -1511,6 +1524,7 @@ const failed = (name, result) =>
 async function runAgent(agentId, history, view, depth, task) {
   const cfg = agentCfg(agentId);
   const root = view.root;
+  const clientTools = clientToolsOn() && !cfg.endpoint;
   stopFlags[agentId] = false;
   const stopped = () => stopFlags[root] || stopFlags[agentId];
   if (!cfg.endpoint && !engineOk(cfg.engine)) await waitForEngine(cfg, agentId, task);
@@ -1545,9 +1559,14 @@ async function runAgent(agentId, history, view, depth, task) {
       }
       setStatus(agentId, { state: "thinking", step, detail: "Thinking…" });
       setTyping(root, `${cfg.name} is thinking…`);
-      const messages = fitContext([{ role: "system", content: systemPrompt(cfg, lessons, extra) }, ...history], cfg.ctx, 2500);
+      const allowedTools = settings.toolsOn
+        ? toolsFor(cfg).filter((t) => (depth === 0 || t.function.name !== "delegate") && !(nightRun?.phase === "practice" && WEB_TOOLS.has(t.function.name)))
+        : [];
+      let sysContent = systemPrompt(cfg, lessons, extra);
+      if (clientTools && allowedTools.length) sysContent += clientToolDoc(allowedTools);
+      const messages = fitContext([{ role: "system", content: sysContent }, ...history], cfg.ctx, 2500);
       const body = { messages, temperature: cfg.temperature };
-      if (settings.toolsOn) body.tools = toolsFor(cfg).filter((t) => (depth === 0 || t.function.name !== "delegate") && !(nightRun?.phase === "practice" && WEB_TOOLS.has(t.function.name)));
+      if (settings.toolsOn && !clientTools) body.tools = allowedTools;
       if (depth === 0 && step === 1 && lastRun[agentId]) lastRun[agentId].system = messages[0].content;
       const resp = await chatLive(cfg, body, view, agentId);
       missionTokens(root, agentId, resp);
@@ -1556,8 +1575,14 @@ async function runAgent(agentId, history, view, depth, task) {
       const { thinking, clean } = splitThinking(msg.content);
       showThinking(view, msg.reasoning_content || thinking);
 
-      const entry = { role: "assistant", content: clean };
-      if (msg.tool_calls?.length) entry.tool_calls = msg.tool_calls;
+      let histContent = clean;
+      if (clientTools && msg.tool_calls?.length) {
+        histContent = (clean ? clean + "\n" : "") + msg.tool_calls
+          .map((tc) => `<tool_call>\n{"name": "${tc.function.name}", "arguments": ${tc.function.arguments || "{}"}}\n</tool_call>`)
+          .join("\n");
+      }
+      const entry = { role: "assistant", content: histContent };
+      if (!clientTools && msg.tool_calls?.length) entry.tool_calls = msg.tool_calls;
       history.push(entry);
       saveHistories();
       if (clean) {
@@ -1781,7 +1806,8 @@ async function runAgent(agentId, history, view, depth, task) {
           showTool(view, name, args, result, denied);
         }
         rec.tools.push(`${name} ${shortArgs(name, args).slice(0, 80)} -> ${firstLine(result, 100)}`);
-        history.push({ role: "tool", tool_call_id: tc.id, content: result });
+        if (clientTools) history.push({ role: "user", content: `Result of ${name}:\n${result}` });
+        else history.push({ role: "tool", tool_call_id: tc.id, content: result });
         saveHistories();
       }
       if (blocked >= 3 && researchRounds < 4 && step < cfg.maxSteps - 3) {
@@ -1886,7 +1912,9 @@ async function chatLive(cfg, body, view, agentId) {
     const base = typeof body.temperature === "number" ? body.temperature : 0.3;
     const b = attempt === 0 ? body : { ...body, temperature: Math.min(0.9, base + 0.2 * attempt) };
     try {
-      return await chatOnce(cfg, b, view, agentId);
+      const resp = await chatOnce(cfg, b, view, agentId);
+      if (clientToolsOn() && !cfg.endpoint) applyClientToolCalls(resp);
+      return resp;
     } catch (e) {
       if (badToolJson(e) && attempt < 2) {
         if (agentId) {
@@ -1979,7 +2007,7 @@ async function startEngine(k) {
     ctx: c.ctx || 4096,
     gpuLayers: c.gpuLayers ?? 99,
     extraArgs: c.extraArgs || null,
-    opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed" },
+    opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed", jinja: !clientToolsOn() },
   });
 }
 let healing = null;
@@ -2005,6 +2033,61 @@ const unreachable = (e) => /not reachable|error sending request|connection (refu
 // The model emitted invalid JSON for a tool call and the engine returned a 500. Sampling varies,
 // so re-asking usually yields valid JSON. (More common on weaker/abliterated models.)
 const badToolJson = (e) => /parse tool call arguments|failed to parse tool call|tool call arguments as json/i.test(String(e));
+
+// Client-side tool calling: the engine runs without --jinja so it never parses (and never 500s on)
+// tool-call JSON. The app describes tools in the prompt and parses the model's tool calls itself,
+// leniently (fixing e.g. trailing commas the engine's strict parser would reject).
+const clientToolsOn = () => settings.clientTools !== false;
+function lenientJson(s) {
+  s = String(s).trim().replace(/^```(json)?/i, "").replace(/```$/, "").trim();
+  for (const cand of [s, s.replace(/,(\s*[}\]])/g, "$1")]) {
+    try { return JSON.parse(cand); } catch {}
+  }
+  return null;
+}
+function mkClientCall(name, args) {
+  let a = args;
+  if (typeof a === "string") a = lenientJson(a) ?? {};
+  return { id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, type: "function", function: { name: String(name), arguments: JSON.stringify(a ?? {}) } };
+}
+function parseClientToolCalls(content) {
+  const text = String(content || "");
+  const calls = [];
+  let cleaned = text;
+  const re = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const obj = lenientJson(m[1]);
+    if (obj && obj.name) {
+      calls.push(mkClientCall(obj.name, obj.arguments ?? obj.parameters ?? {}));
+      cleaned = cleaned.replace(m[0], "");
+    }
+  }
+  if (!calls.length) {
+    const t = parseToolLine(text);
+    if (t) { calls.push(mkClientCall(t.name, t.args)); cleaned = cleaned.replace(t.matched, ""); }
+  }
+  return { calls, cleaned: cleaned.trim() };
+}
+function applyClientToolCalls(resp) {
+  const msg = resp?.choices?.[0]?.message;
+  if (!msg || msg.tool_calls?.length) return;
+  const { calls, cleaned } = parseClientToolCalls(msg.content || "");
+  if (calls.length) { msg.tool_calls = calls; msg.content = cleaned; }
+}
+function clientToolDoc(tools) {
+  if (!tools?.length) return "";
+  const lines = tools.map((t) => {
+    const f = t.function || {};
+    const props = f.parameters?.properties || {};
+    const req = f.parameters?.required || [];
+    const params = Object.entries(props)
+      .map(([k, v]) => `${k}${req.includes(k) ? "" : "?"}: ${v.type || "any"}${v.enum ? ` (${v.enum.join("|")})` : ""}`)
+      .join(", ");
+    return `- ${f.name}(${params}) — ${firstLine(f.description || "", 150)}`;
+  }).join("\n");
+  return `\n\n## Tools you can use\nTo call a tool, output a block exactly like this (valid JSON, no trailing commas):\n<tool_call>\n{"name": "<tool>", "arguments": {<args>}}\n</tool_call>\nOutput several blocks to call several tools at once. After each call you'll receive a "Result of <tool>: ..." message. Use only the tools listed below. When the task is done, reply normally with NO tool_call block.\n\n${lines}`;
+}
 /** One chat call through the queue, restarting the engine once if it stopped. */
 async function engineChat(cfg, agentId, call) {
   const port = cfg.port || null;

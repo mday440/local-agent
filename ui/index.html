@@ -241,6 +241,7 @@
             </label>
             <button class="btn" id="pickWorkspace">Pick folder…</button>
           </div>
+          <label class="toggle"><input type="checkbox" id="clientTools" checked /> Reliable tool mode (app reads tool calls itself; avoids engine tool-parse errors) <span class="status-text" id="clientToolsMsg"></span></label>
           <label class="toggle"><input type="checkbox" id="restrict" checked /> Restrict file tools to the workspace folder</label>
           <p class="hint">Shell commands start in the workspace but can reach anything your Windows account can. Approvals below are your safety net.</p>
           <h4 style="margin:14px 0 6px">Other folders the agents can use</h4>

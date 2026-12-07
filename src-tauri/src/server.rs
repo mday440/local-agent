@@ -87,6 +87,8 @@ pub struct EngineOpts {
     slots: Option<u32>,
     #[serde(default)]
     embedding: Option<bool>,
+    #[serde(default)]
+    jinja: Option<bool>,
 }
 
 #[tauri::command]
@@ -131,7 +133,10 @@ pub fn start_server(
         .args(["-np", &slots.to_string()]);
     if embedding {
         cmd.arg("--embedding");
-    } else {
+    } else if opts.jinja.unwrap_or(true) {
+        // --jinja enables the engine's own tool-call parsing. With client-side tool mode the app
+        // parses tool calls from the model's text instead, so we leave it off to avoid the engine
+        // 500ing on malformed tool JSON.
         cmd.arg("--jinja");
     }
     if let Some(m) = &opts.mmproj {
