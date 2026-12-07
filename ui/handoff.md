@@ -140,7 +140,7 @@ Tools the AGENTS use while running a project (install on demand, per project):
 - **Python** for Python backends/scripts.
 - **Blender** for the Studio agent's 3D work (found automatically if installed).
 - **Git** for version control actions.
-- Agents can run the `dev_env` tool to see which of these are installed before building (avoids failing on a missing command like msbuild).
+- Agents can run the `dev_env` tool to see which of these are installed before building, and the shared instructions tell them to INSTALL a missing tool (pip install, npm install -g, winget install) and retry instead of giving up.
 
 ## 8. Troubleshooting & how known issues were fixed (read when the team gets stuck)
 

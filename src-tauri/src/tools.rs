@@ -700,7 +700,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool, extra: 
         "dev_env" => {
             // Report which developer tools are installed, so agents can adapt (e.g. use `dotnet build`
             // when msbuild is missing) instead of failing on a command that isn't there.
-            let ps = "function V($n,$a){ $c=Get-Command $n -ErrorAction SilentlyContinue; if($c){ try{ $o=(& $n $a 2>&1 | Select-Object -First 1) } catch { $o='installed' }; \"$n: $o\" } else { \"$n: NOT FOUND\" } }\nV node '--version'; V npm '--version'; V dotnet '--version'; V python '--version'; V pip '--version'; V git '--version'; V cargo '--version'; V rustc '--version'; V cmake '--version'; V go 'version'; V java '-version'; V msbuild '-version'";
+            let ps = "function V($n,$a){ $c=Get-Command $n -ErrorAction SilentlyContinue; if($c){ try{ $o=(& $n $a 2>&1 | Select-Object -First 1) } catch { $o='installed' }; \"$n: $o\" } else { \"$n: NOT FOUND\" } }\nV node '--version'; V npm '--version'; V dotnet '--version'; V python '--version'; V pip '--version'; V pyinstaller '--version'; V git '--version'; V cargo '--version'; V rustc '--version'; V cmake '--version'; V go 'version'; V java '-version'; V msbuild '-version'";
             let sh = "for t in node npm dotnet python3 pip3 git cargo rustc cmake go java; do if command -v $t >/dev/null 2>&1; then echo \"$t: $($t --version 2>&1 | head -n1)\"; else echo \"$t: NOT FOUND\"; fi; done";
             let mut cmd = if cfg!(windows) {
                 let mut c = tokio::process::Command::new("powershell");
