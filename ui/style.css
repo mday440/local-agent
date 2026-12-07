@@ -344,7 +344,8 @@ button.mrow:hover { background: var(--panel-2); }
 .rt-agents { display: flex; flex-wrap: wrap; gap: 8px 14px; max-width: 760px; }
 .rt-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
 .rt-rounds { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, #9aa4b2); }
-.rt-transcript { display: flex; flex-direction: column; gap: 12px; }
+#view-roundtable { padding: 20px 24px; overflow: hidden; }
+.rt-transcript { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; }
 .rt-msg { display: flex; gap: 10px; align-items: flex-start; }
 .rt-msg .rt-pup { width: 40px; height: 40px; flex: none; }
 .rt-msg .rt-body { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 8px 12px; flex: 1; }
