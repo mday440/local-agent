@@ -229,6 +229,10 @@ const SEED_PACKS = [
   { topic: "crypto-wallet", file: "seed/crypto-wallet-2-building.md", title: "Crypto wallet — how to build one (Python)" },
   { topic: "crypto-wallet", file: "seed/crypto-wallet-3-security.md", title: "Crypto wallet — security" },
   { topic: "crypto-wallet", file: "seed/crypto-wallet-4-hardware.md", title: "Hardware / USB crypto wallet" },
+  { topic: "crypto-wallet", file: "seed/crypto-wallet-5-fundamentals.md", title: "Cryptocurrency fundamentals" },
+  { topic: "crypto-wallet", file: "seed/crypto-wallet-6-standards.md", title: "Cryptography and wallet standards" },
+  { topic: "crypto-wallet", file: "seed/crypto-wallet-7-hardware-engineering.md", title: "Hardware wallet engineering" },
+  { topic: "crypto-wallet", file: "seed/crypto-wallet-8-security-audit.md", title: "Wallet security, threat modeling and auditing" },
 ];
 async function seedKnowledgePacks(version) {
   if (settings.seededPacks === version) return;
@@ -245,7 +249,7 @@ async function seedKnowledgePacks(version) {
       await invoke("kb_add", { topic: p.topic, title: p.title, content: text, source: "Shiba10G built-in knowledge" });
     }
     if (!settings.seededPacks) {
-      await addLessons("team", ['The knowledge library has a "crypto-wallet" topic with how to build one (keys, BIP39/BIP44, signing, security, the required Python packages, hardware/USB specifics). search_knowledge it before building a wallet.'], "setup").catch(() => {});
+      await addLessons("team", ['The knowledge library has a professional "crypto-wallet" topic: blockchain and crypto fundamentals, keys/BIP39/BIP44, signing standards (ECDSA/Schnorr/EdDSA, PSBT, EIP-712), the required Python packages, key security and auditing, and real hardware-wallet engineering. search_knowledge it before any crypto/wallet/security work.'], "setup").catch(() => {});
     }
     settings.seededPacks = version;
     saveSettings();
