@@ -1023,22 +1023,40 @@ function askApproval(agentName, name, args, guarded) {
 // ---------- context management ----------
 // Rough token estimate; trims old tool output so long builds fit the model's context.
 const estTokens = (msgs) =>
-  Math.ceil(msgs.reduce((n, m) => n + (m.content?.length || 0) + JSON.stringify(m.tool_calls || "").length, 0) / 3.2);
+  msgs.reduce((n, m) => n + 8 + Math.ceil(((m.content?.length || 0) + JSON.stringify(m.tool_calls || "").length) / 3.1), 0);
+// Guarantees the message list fits the engine's context window. Earlier versions kept the
+// last 8 messages untouched, so a tail of big tool results could still blow past the window
+// (the "request exceeds context size" 400). This trims progressively and, if needed, drops
+// the oldest turns and hard-caps the biggest payloads, so it always comes back under budget.
 function fitContext(msgs, ctx, reserve) {
   const budget = Math.max(2048, ctx - reserve);
   if (estTokens(msgs) <= budget) return msgs;
   const out = msgs.map((m) => ({ ...m }));
-  const keepTail = 8;
-  for (const limit of [1500, 400, 120]) {
-    for (let i = 1; i < out.length - keepTail; i++) {
-      const m = out[i];
-      if ((m.role === "tool" || m.role === "assistant") && m.content && m.content.length > limit) {
-        m.content = m.content.slice(0, limit) + "\n...[older output trimmed to save context]";
-      }
+  const cap = (m, chars, note) => {
+    if (m && typeof m.content === "string" && m.content.length > chars) {
+      m.content = m.content.slice(0, chars) + `\n...[${note}]`;
     }
+  };
+  // 1) Trim large bodies everywhere EXCEPT the very last message (the current task/result the
+  //    model must act on), progressively harder.
+  for (const limit of [4000, 1500, 600, 200, 80]) {
+    for (let i = 1; i < out.length - 1; i++) cap(out[i], limit, "older output trimmed to fit context");
     if (estTokens(out) <= budget) return out;
   }
-  return out;
+  // 2) Still over: drop the oldest non-system turns, keeping the system prompt + recent exchange.
+  const sys = out[0];
+  const rest = out.slice(1);
+  while (rest.length > 2 && estTokens([sys, ...rest]) > budget) rest.shift();
+  const fitted = [sys, ...rest];
+  if (estTokens(fitted) <= budget) return fitted;
+  // 3) Last resort: hard-cap the final message, then the system prompt, so one huge payload
+  //    can't exceed the window on its own.
+  cap(fitted[fitted.length - 1], Math.max(2000, budget * 2), "trimmed to fit context");
+  if (estTokens(fitted) > budget) {
+    const others = estTokens(fitted.slice(1));
+    cap(sys, Math.max(1600, (budget - others) * 3), "system context trimmed to fit");
+  }
+  return fitted;
 }
 
 // ---------- memory: each agent's folder holds lessons.md, runs.jsonl, notes.md ----------
@@ -2083,6 +2101,16 @@ async function chatLive(cfg, body, view, agentId) {
       if (clientToolsOn() && !cfg.endpoint) applyClientToolCalls(resp);
       return resp;
     } catch (e) {
+      // Request too big for the engine's context window: trim harder and retry instead of dying.
+      if (ctxError(e) && attempt < 3) {
+        const tighter = Math.max(4000, Math.floor((cfg.ctx || 16384) * (0.65 - 0.15 * attempt)));
+        body.messages = fitContext(body.messages, tighter, 3000);
+        if (agentId) {
+          setStatus(agentId, { detail: "That request was too big; trimming history and retrying…" });
+          logEvent(agentId, "warn", "Request exceeded the model's context — trimmed history and retried");
+        }
+        continue;
+      }
       if (badToolJson(e) && attempt < 2) {
         if (agentId) {
           setStatus(agentId, { detail: "The model wrote a malformed tool call; asking it again…" });
@@ -2200,6 +2228,8 @@ const unreachable = (e) => /not reachable|error sending request|connection (refu
 // The model emitted invalid JSON for a tool call and the engine returned a 500. Sampling varies,
 // so re-asking usually yields valid JSON. (More common on weaker/abliterated models.)
 const badToolJson = (e) => /parse tool call arguments|failed to parse tool call|tool call arguments as json/i.test(String(e));
+// The request was bigger than the engine's context window.
+const ctxError = (e) => /exceed_context_size|exceeds the available context|context size|n_ctx|too many tokens/i.test(String(e && e.message || e));
 
 // Client-side tool calling: the engine runs without --jinja so it never parses (and never 500s on)
 // tool-call JSON. The app describes tools in the prompt and parses the model's tool calls itself,
