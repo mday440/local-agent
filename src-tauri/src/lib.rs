@@ -166,6 +166,7 @@ pub fn run() {
             server::server_log,
             server::chat,
             server::chat_stream,
+            server::cancel_stream,
             server::embed,
             server::voice_start,
             extras::push_notify,

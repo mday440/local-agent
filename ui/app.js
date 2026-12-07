@@ -484,6 +484,20 @@ function splitThinking(content) {
   return { thinking: thinking.trim(), clean: clean.trim() };
 }
 
+// Detects a degenerate reasoning loop: the model repeating the same sentence over and over
+// (small models get stuck doing this and burn the whole budget without ever acting).
+function isLoopingText(s) {
+  const tail = String(s || "").slice(-2200).toLowerCase();
+  const parts = tail.split(/[.!?\n]+/).map((x) => x.trim()).filter((x) => x.length >= 15);
+  if (parts.length < 6) return false;
+  const counts = {};
+  for (const p of parts) {
+    counts[p] = (counts[p] || 0) + 1;
+    if (counts[p] >= 4) return true; // same ≥15-char sentence 4+ times in the recent tail
+  }
+  return false;
+}
+
 // ---------- engines ----------
 const engineState = { main: {}, second: {}, embed: {} };
 let engineReady = false; // main engine (kept for older code paths)
@@ -1651,6 +1665,7 @@ async function runAgent(agentId, history, view, depth, task) {
   let delegateNudged = false;
   let fanoutNudged = false;
   let fixRounds = 0;      // times we've sent it back to fix a failing run before it may finish
+  let loopBreaks = 0;     // times we've broken a degenerate thinking loop and redirected it to act
   let lastRunOk = null;   // did the most recent run/build/test succeed? null = nothing run yet
   let lastRunErr = "";    // short error line from the last failing run
   let lastText = "";
@@ -1681,6 +1696,22 @@ async function runAgent(agentId, history, view, depth, task) {
       const msg = resp.choices?.[0]?.message || {};
       const { thinking, clean } = splitThinking(msg.content);
       showThinking(view, msg.reasoning_content || thinking);
+
+      // Thinking-loop breaker: the model got stuck repeating itself instead of acting (or we cut it
+      // off mid-stream). Drop the useless rambling turn and push it to take a concrete action.
+      const loopedTurn = !msg.tool_calls?.length
+        && (resp.__looped || resp.choices?.[0]?.finish_reason === "cancelled"
+            || isLoopingText(`${msg.reasoning_content || ""} ${thinking} ${clean}`));
+      if (loopedTurn && loopBreaks < 3 && settings.toolsOn && step < cfg.maxSteps) {
+        loopBreaks++;
+        history.push({ role: "assistant", content: clean ? clean.slice(0, 300) : "(I caught myself analyzing in circles — I'll check instead of guessing.)" });
+        history.push({ role: "user", content:
+          "[Self-check] You were stuck analyzing the same point over and over without acting, so that attempt was cut off. STOP reasoning about it and get a real answer with a tool: run a command that checks the fact directly (e.g. inspect the installed package — run_shell with `python -c \"import <module>, inspect; print([n for n in dir(<module>)])\"`, or `pip show <package>`), read the actual file, or web_search the exact error message and read the top result. Keep your thinking short this time, then act on what you find." });
+        saveHistories();
+        logEvent(agentId, "warn", "Broke a thinking loop — redirected it to check with a tool");
+        showText(view, "note", "Self-check: broke a thinking loop — asked it to verify the fact with a tool instead of over-thinking.");
+        continue;
+      }
 
       let histContent = clean;
       if (clientTools && msg.tool_calls?.length) {
@@ -1745,7 +1776,7 @@ async function runAgent(agentId, history, view, depth, task) {
           fanoutNudged = true;
           const rest = AGENT_ORDER.filter((x) => x !== "lead" && !usedAgents.includes(x));
           history.push({ role: "user", content:
-            `[Self-check] This is a team mission but only ${usedAgents.map((x) => AGENT_DEFS[x].name).join(" and ")} worked on it. The rest of the team each have a role: ${rest.map((x) => `${AGENT_DEFS[x].name} (${AGENT_DEFS[x].blurb})`).join("; ")}. Give every agent that can contribute to THIS mission its own task now — put several delegate calls in one reply so they run in parallel. Skip an agent only if it genuinely has nothing to do here, and name which you skipped and why.` });
+            `[Self-check] This is a team mission but only ${usedAgents.map((x) => AGENT_DEFS[x].name).join(" and ")} worked on it. The rest of the team each have a role: ${rest.map((x) => `${AGENT_DEFS[x].name} (${AGENT_DEFS[x].blurb})`).join("; ")}. Give every agent that can contribute to THIS mission its own task now — put several delegate calls in one reply so they run in parallel. Match each task to that agent's specialty: coding, bug-fixing and debugging go to Code (compile/packaging to Build); Security only reviews for vulnerabilities; Guardian only monitors this PC/network for intrusion; QA and Akita only test and report, they don't fix code; Docs only writes docs; Studio only does graphics. Do NOT hand an agent a job outside its lane just to involve it — skip an agent that has nothing fitting to do here, and name which you skipped and why.` });
           logEvent("lead", "warn", "Self-check: only one agent was used — asking the Lead to involve the team");
           showText(view, "note", "Self-check: the mission used only part of the team. Asking the Lead to involve the rest.");
           continue;
@@ -2301,13 +2332,31 @@ async function chatOnce(cfg, body, view, agentId) {
   let text = "";
   let el = null;
   let lastStatus = 0;
+  let reasoningAcc = "";
+  let looped = false;
+  let lastLoopCheck = 0;
+  const checkLoop = () => {
+    if (looped) return;
+    const o = text.lastIndexOf("<think>"), c = text.lastIndexOf("</think>");
+    const openThink = o > c ? text.slice(o + 7) : "";
+    const probe = reasoningAcc + openThink;
+    if (probe.length < 1600 || probe.length - lastLoopCheck < 500) return;
+    lastLoopCheck = probe.length;
+    if (isLoopingText(probe)) {
+      looped = true;
+      setStatus(agentId, { detail: "Caught a thinking loop — stopping it…" });
+      invoke("cancel_stream", { reqId }).catch(() => {});
+    }
+  };
   deltaHandlers[reqId] = ({ content, reasoning }) => {
+    if (reasoning) { reasoningAcc += reasoning; checkLoop(); }
     if (reasoning && !text && Date.now() - lastStatus > 500) {
       lastStatus = Date.now();
       setStatus(agentId, { detail: "Thinking it through…" });
     }
     if (!content) return;
     text += content;
+    checkLoop();
     const open = text.lastIndexOf("<think>") > text.lastIndexOf("</think>");
     const shown = splitThinking(open ? text + "</think>" : text).clean;
     if (!shown) return;
@@ -2320,7 +2369,9 @@ async function chatOnce(cfg, body, view, agentId) {
     }
   };
   try {
-    return await engineChat(cfg, agentId, () => invoke("chat_stream", { body, endpoint: cfg.endpoint, port: cfg.port || null, reqId }));
+    const resp = await engineChat(cfg, agentId, () => invoke("chat_stream", { body, endpoint: cfg.endpoint, port: cfg.port || null, reqId }));
+    if (looped && resp) resp.__looped = true;
+    return resp;
   } finally {
     delete deltaHandlers[reqId];
     el?.remove(); // replaced by the final message

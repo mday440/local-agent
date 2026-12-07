@@ -5,8 +5,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -14,6 +14,20 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 pub const PORT: u16 = 8089;
+
+/// req_ids the UI has asked to cancel mid-stream (e.g. the model is stuck in a thinking loop).
+fn cancels() -> &'static Mutex<HashSet<String>> {
+    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Cancels an in-flight chat_stream by req_id. Returns the partial answer already produced.
+#[tauri::command]
+pub fn cancel_stream(req_id: String) {
+    if let Ok(mut c) = cancels().lock() {
+        c.insert(req_id);
+    }
+}
 
 /// Up to three engines run side by side: "main" (chat), "second" (another chat or
 /// vision model) and "embed" (embeddings for smarter memory).
@@ -432,7 +446,13 @@ pub async fn chat_stream(
     let mut last_emit = std::time::Instant::now();
     let (mut pend_c, mut pend_r) = (String::new(), String::new());
 
+    let mut cancelled = false;
     'outer: while let Some(chunk) = stream.next().await {
+        // The UI can cancel mid-stream (e.g. it detected a degenerate thinking loop).
+        if cancels().lock().map(|mut c| c.remove(&req_id)).unwrap_or(false) {
+            cancelled = true;
+            break 'outer;
+        }
         let chunk = chunk.map_err(|e| e.to_string())?;
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buf.find('\n') {
@@ -496,6 +516,7 @@ pub async fn chat_stream(
             }
         }
     }
+    let _ = cancels().lock().map(|mut c| c.remove(&req_id)); // drop any stale cancel flag
     if !(pend_c.is_empty() && pend_r.is_empty()) {
         let _ = app.emit("chat-delta", Delta { req_id, content: pend_c, reasoning: pend_r });
     }
@@ -510,6 +531,9 @@ pub async fn chat_stream(
     }
     if !calls.is_empty() {
         message["tool_calls"] = Value::Array(calls);
+    }
+    if cancelled {
+        finish = Value::String("cancelled".into());
     }
     Ok(json!({"choices": [{"message": message, "finish_reason": finish}], "timings": timings, "usage": usage}))
 }
