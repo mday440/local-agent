@@ -1205,7 +1205,7 @@ async function logRun(id, rec) {
 
 // ---------- live status ----------
 const STATE_LABEL = {
-  idle: "Napping", thinking: "Thinking", tool: "Working", approval: "Needs you",
+  idle: "Idle", thinking: "Thinking", tool: "Working", approval: "Needs you",
   delegating: "Coordinating", reflecting: "Learning", done: "Done", error: "Error", stopped: "Stopped", interrupted: "Interrupted",
 };
 const BUSY_STATES = ["thinking", "tool", "approval", "delegating", "reflecting"];
@@ -1250,7 +1250,7 @@ $("startFresh").addEventListener("click", async () => {
   if (running.size) return alertBox("Some agents are still working. Stop them first (Stop on their cards), then start fresh.");
   const ok = await askConfirm(
     "Start fresh?",
-    "Clears the Kennel and every agent's chat",
+    "Clears the Team view and every agent's chat",
     "Clears every agent's activity log, status, handoff trail and chat conversation, and the tool log (Logs).\n\nKept: what each agent has learned, team memory, mission history (Missions tab has its own Clear history) and undo points."
   );
   if (!ok) return;
@@ -1397,7 +1397,7 @@ function bubbleText(id) {
   if (s.state === "error") return `Hit a problem: ${s.detail}`;
   if (s.state === "interrupted") return `I was interrupted when the app closed, in the middle of: "${firstLine(s.task, 120)}". Press Resume to pick up where I left off.`;
   if (s.say) return (s.state === "done" ? "Finished: " : "") + firstLine(s.say, 180);
-  return id === "lead" ? "Give me a mission and I'll put the team on it." : "Napping. Give me a task, or the Lead will.";
+  return id === "lead" ? "Give me a mission and I'll put the team on it." : "Idle — give me a task, or the Lead will.";
 }
 
 function renderTeam() {
@@ -1419,7 +1419,7 @@ function renderTeam() {
       pup.innerHTML = shibaSvg(id, !isBusy);
     }
     f("badge").className = "badge " + (isBusy ? s.state : ["error", "done", "interrupted"].includes(s.state) ? s.state : "idle");
-    f("badge").textContent = isBusy || ["done", "error", "stopped", "interrupted"].includes(s.state) ? STATE_LABEL[s.state] : "Napping";
+    f("badge").textContent = isBusy || ["done", "error", "stopped", "interrupted"].includes(s.state) ? STATE_LABEL[s.state] : "Idle";
     f("resume").classList.toggle("hidden", s.state !== "interrupted" || running.has(id));
     f("retry").classList.toggle("hidden", running.has(id) || !s.task || !["stopped", "error"].includes(s.state));
     f("bubble").textContent = bubbleText(id);
@@ -1462,7 +1462,7 @@ function renderTeam() {
       : '<div class="ev muted">Nothing yet.</div>';
     feed.scrollTop = feed.scrollHeight;
   }
-  $("teamSummary").textContent = `${busy} working · ${AGENT_ORDER.length - busy} napping`;
+  $("teamSummary").textContent = `${busy} active · ${AGENT_ORDER.length - busy} idle`;
   // Pulse the Kennel nav item when any agent needs your OK, so it's visible from other tabs too.
   const anyApproval = AGENT_ORDER.some((id) => status[id]?.state === "approval");
   document.querySelector('.nav[data-view="team"]')?.classList.toggle("needs-you-nav", anyApproval);
@@ -2505,7 +2505,7 @@ function renderHistory() {
   const history = historyOf(id);
   if (!history.length) {
     const d = AGENT_DEFS[id];
-    box.innerHTML = `<div class="empty" id="emptyState"><div class="pup pup-lg" style="--agent:${d.color}">${shibaSvg(id, false)}</div><h2 style="color:${d.color}">${escapeHtml(d.name)}</h2><p>${escapeHtml(d.blurb)}</p><p>Start a model on the <b>Models</b> tab and pick a workspace folder in <b>Settings</b>. Each agent keeps its own conversation; see them all in the <b>Kennel</b>.</p></div>`;
+    box.innerHTML = `<div class="empty" id="emptyState"><div class="pup pup-lg" style="--agent:${d.color}">${shibaSvg(id, false)}</div><h2 style="color:${d.color}">${escapeHtml(d.name)}</h2><p>${escapeHtml(d.blurb)}</p><p>Start a model on the <b>Models</b> tab and pick a workspace folder in <b>Settings</b>. Each agent keeps its own conversation; see them all in the <b>Team</b> view.</p></div>`;
   } else {
     const results = {};
     for (const m of history) if (m.role === "tool") results[m.tool_call_id] = m.content;

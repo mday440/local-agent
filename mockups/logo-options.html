@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shiba10G — logo marks</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:#0c0d10;color:#ece7db;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;padding:28px clamp(14px,4vw,48px) 64px}
+  .head{max-width:1180px;margin:0 auto 22px}
+  .head h1{font-size:20px;font-weight:650;letter-spacing:-.01em;margin:0 0 4px}
+  .head p{margin:0;color:#9aa0ab;font-size:14px;line-height:1.5;max-width:72ch}
+  .grid{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .card{background:#15130f;border:1px solid #2b2821;border-radius:14px;overflow:hidden}
+  .stagerow{display:flex;align-items:center;gap:22px;padding:26px 24px;background:linear-gradient(180deg,#1b1812,#15130f)}
+  .mark{flex:none}
+  .lock{display:flex;align-items:center;gap:13px}
+  .lock .wm{font-size:24px;font-weight:700;letter-spacing:-.02em}
+  .lock .wm b{color:#f0892f}
+  .meta{display:flex;align-items:center;gap:16px;padding:12px 24px;border-top:1px solid #2b2821}
+  .fav{display:flex;align-items:center;gap:9px;color:#8f897b;font-size:12px}
+  .favchip{width:18px;height:18px;border-radius:5px;background:#0c0d10;border:1px solid #2b2821;display:flex;align-items:center;justify-content:center}
+  .lbl{margin-left:auto;text-align:right}
+  .lbl .n{font-size:14px;font-weight:650}
+  .lbl .d{font-size:12px;color:#8f897b;margin-top:1px}
+  .tag{font:10.5px ui-monospace,monospace;color:#8f897b;letter-spacing:.06em;background:#211d16;border:1px solid #2b2821;border-radius:5px;padding:3px 7px}
+  .note{max-width:1180px;margin:20px auto 0;color:#9aa0ab;font-size:13.5px;line-height:1.6}
+  .note b{color:#d7d9de;font-weight:600}
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>Shiba10G — six marks for Kuro</h1>
+    <p>Each shown large with the wordmark, and at 18px (favicon / titlebar size) so you can see it hold up small. All in Shiba amber on graphite. Tell me a number — or mix (e.g. "C's tail but as a filled badge like D").</p>
+  </div>
+  <div class="grid" id="grid"></div>
+  <p class="note"><b>My read:</b> for a serious ops console, <b>A</b> (gauge-ears) is the most "one-of-a-kind" and doubles as a live status ring; <b>E</b> (app-tile) is the strongest as a Windows taskbar/installer icon; <b>C</b> (curled tail) is the most distinctive wordmark partner. B/F are safe, clean classics.</p>
+
+<script>
+const A="#f0892f", B="#15130f", DK="#2a2419";
+const MARKS = {
+A:{n:"Gauge ears",d:"A status ring broken by two sharp ears — ties to Kuro's telemetry ring; can animate as live load.",
+  svg:(s,c=A)=>`<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+    <circle cx="24" cy="25" r="16" fill="none" stroke="${c}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="80 20" transform="rotate(118 24 25)"/>
+    <path d="M13.5 15 L16.5 4 L23 12 Z" fill="${c}"/><path d="M34.5 15 L31.5 4 L25 12 Z" fill="${c}"/>
+    <circle cx="24" cy="26" r="2.4" fill="${c}"/></svg>`},
+B:{n:"Head profile",d:"Side profile of an alert Shiba — confident, reads instantly as the breed, works at any size.",
+  svg:(s,c=A)=>`<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+    <path d="M9 34 L12 16 L18 4 L23 16 L34 18 L44 25 L39 29 L30 29 L27 40 Z" fill="${c}"/>
+    <circle cx="22" cy="22" r="1.9" fill="${B}"/><circle cx="40" cy="25.5" r="1.5" fill="${B}"/></svg>`},
+C:{n:"Curled tail",d:"The Shiba's signature curled tail as a single glyph — abstract, memorable, unmistakably a wordmark partner.",
+  svg:(s,c=A)=>`<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+    <path d="M33 12 a13 13 0 1 1 -13 13 a7.5 7.5 0 1 0 7.5 -7.5" stroke="${c}" stroke-width="5" stroke-linecap="round" fill="none"/></svg>`},
+D:{n:"Hex unit badge",d:"Front-face reduced to triangles inside a hex — an 'operational unit' crest that suits the cockpit.",
+  svg:(s,c=A)=>`<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+    <path d="M24 3 L41 13 L41 35 L24 45 L7 35 L7 13 Z" stroke="${c}" stroke-width="2.4" fill="none"/>
+    <path d="M15 18 L18 11 L23 17 Z" fill="${c}"/><path d="M33 18 L30 11 L25 17 Z" fill="${c}"/>
+    <path d="M17 21 C17 31 21 35 24 35 C27 35 31 31 31 21 Z" fill="${c}"/>
+    <circle cx="20.5" cy="24" r="1.5" fill="${B}"/><circle cx="27.5" cy="24" r="1.5" fill="${B}"/></svg>`},
+E:{n:"App tile",d:"Shiba head knocked out of a solid amber tile — the strongest Windows taskbar / installer icon.",
+  svg:(s,c=A)=>`<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+    <rect x="3" y="3" width="42" height="42" rx="11" fill="${c}"/>
+    <path d="M14 20 L17 10 L23 18 L25 18 L31 10 L34 20 L33 30 C31 37 28 40 24 40 C20 40 17 37 15 30 Z" fill="${B}"/>
+    <circle cx="20" cy="24" r="2" fill="${c}"/><circle cx="28" cy="24" r="2" fill="${c}"/>
+    <path d="M22 30 L26 30 L24 33 Z" fill="${c}"/></svg>`},
+F:{n:"Line head",d:"Single-stroke minimal head — modern and techy, pairs well with a light wordmark.",
+  svg:(s,c=A)=>`<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+    <path d="M11 17 L15.5 6 L22 15" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M37 17 L32.5 6 L26 15" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12 18 C12 32 19 39 24 39 C29 39 36 32 36 18" stroke="${c}" stroke-width="3" stroke-linecap="round" fill="none"/>
+    <circle cx="19" cy="24" r="1.7" fill="${c}"/><circle cx="29" cy="24" r="1.7" fill="${c}"/></svg>`},
+};
+document.getElementById("grid").innerHTML = Object.entries(MARKS).map(([k,m])=>`
+  <div class="card">
+    <div class="stagerow">
+      <span class="mark">${m.svg(56)}</span>
+      <div class="lock"><span>${m.svg(30)}</span><div class="wm">Shiba<b>10G</b></div></div>
+    </div>
+    <div class="meta">
+      <div class="fav"><span class="favchip">${m.svg(14)}</span> favicon 18px</div>
+      <span class="tag">${k}</span>
+      <div class="lbl"><div class="n">${k} · ${m.n}</div><div class="d">${m.d}</div></div>
+    </div>
+  </div>`).join("");
+</script>
+</body>
+</html>

@@ -378,3 +378,58 @@ button.mrow:hover { background: var(--panel-2); }
 .live-head .btn.small { margin-left: auto; padding: 2px 10px; font-size: 12px; }
 .live-cmd { font-family: ui-monospace, monospace; font-size: 12px; color: #8ea0b6; margin: 6px 0 4px; }
 .live-log { font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto; margin: 0; padding: 8px; background: rgba(0,0,0,.25); border-radius: 6px; color: #c7d2e0; }
+
+/* ============================================================================
+   KURO — operations-cockpit refinements (overrides; later rules win)
+   Tightens the warm-graphite + amber base into a serious console: telemetry
+   type, flat hairline panels, calm motion, monogram agent tiles.
+   ============================================================================ */
+:root { --mono: ui-monospace, "Cascadia Mono", Consolas, monospace; --radius: 8px; }
+
+.brand { padding-bottom: 16px; }
+.logo { border-radius: 9px; }
+.brand-name { letter-spacing: -0.01em; font-size: 15px; }
+.brand-name b { color: var(--accent); font-weight: 700; }
+.brand-sub { font-family: var(--mono); font-size: 11px; letter-spacing: 0.02em; }
+
+/* nav spine */
+.nav { border-radius: 6px; }
+.nav.active { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* left-rail telemetry card */
+.engine-box { background: transparent; border: 1px solid var(--line); }
+.engine-model, .engine-extra { font-family: var(--mono); font-size: 11px; letter-spacing: 0.02em; }
+
+/* data/labels as telemetry */
+.eyebrow { font-family: var(--mono); letter-spacing: 0.1em; }
+.den-meta, .agent-meta, .model-size, .status-text { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.015em; }
+.pill {
+  background: transparent; border: 1px solid var(--line); color: var(--muted);
+  font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: 0.04em;
+  border-radius: 6px; padding: 5px 11px;
+}
+
+/* headers */
+.kennel-head h1 { font-size: 24px; letter-spacing: -0.02em; }
+
+/* calmer, flatter dens + amber spine when active (no glow, no bob, no dimming) */
+.den { border-radius: 10px; gap: 11px; }
+.den.active { border-color: var(--line); box-shadow: inset 3px 0 0 var(--agent); }
+.den.active .pup { animation: none; }
+.den.napping:not(.lead-den) .pup-box, .den.napping:not(.lead-den) .bubble { opacity: 1; }
+.lead-den { border-radius: 12px; }
+.den-name, .lead-den .den-name { color: var(--text); font-weight: 650; }
+.lead-den .den-name { font-size: 19px; }
+
+/* monogram tiles replace the round cartoon portraits */
+.pup-box { height: auto; background: transparent; border-radius: 0; place-items: start; padding: 0; }
+.pup { width: 44px; height: 44px; }
+.pup svg { width: 100%; height: 100%; }
+.pup-lg { width: 60px; height: 60px; border-radius: 12px; background: transparent; box-shadow: none; padding: 0; }
+.empty .pup-lg { width: 64px; height: 64px; }
+
+/* flatter bubbles + square telemetry badges */
+.bubble, .bubble-lg { border-radius: 8px; }
+.badge { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; border-radius: 5px; padding: 3px 8px; }
+.card { border-radius: 8px; }
+.pill#teamSummary { color: var(--muted); }

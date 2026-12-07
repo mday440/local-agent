@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shiba10G — GUI directions</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: #0c0d10;
+    color: #e8e9ec;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 28px clamp(14px, 4vw, 48px) 64px;
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+  /* ---- explorer chrome ---- */
+  .explain { max-width: 1180px; margin: 0 auto 22px; }
+  .explain h1 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; margin: 0 0 4px; }
+  .explain p { margin: 0; color: #9aa0ab; font-size: 14px; line-height: 1.5; max-width: 70ch; }
+  .switch { max-width: 1180px; margin: 0 auto 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .switch button {
+    flex: 1 1 200px; text-align: left; cursor: pointer; color: inherit;
+    background: #14161b; border: 1px solid #23262e; border-radius: 12px; padding: 12px 14px;
+    transition: border-color .15s, background .15s;
+  }
+  .switch button:hover { border-color: #3a3e49; }
+  .switch button[aria-pressed="true"] { background: #1c1f27; border-color: #4a4f5c; }
+  .switch .nm { font-size: 15px; font-weight: 650; }
+  .switch .ds { font-size: 12px; color: #8a909b; margin-top: 2px; }
+  .switch .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: baseline; }
+  .switch button:focus-visible { outline: 2px solid #8a909b; outline-offset: 2px; }
+
+  .stage { max-width: 1180px; margin: 0 auto; }
+  .frame { border-radius: 16px; overflow: hidden; border: 1px solid #23262e; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .titlebar { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #101217; border-bottom: 1px solid #23262e; }
+  .titlebar i { width: 11px; height: 11px; border-radius: 50%; background: #2b2f38; display: inline-block; }
+  .titlebar span { margin-left: 8px; font-size: 12px; color: #6b7280; }
+  .screen { display: none; }
+  .screen.on { display: block; }
+  .caption { max-width: 1180px; margin: 16px auto 0; color: #9aa0ab; font-size: 13.5px; line-height: 1.6; }
+  .caption b { color: #d7d9de; font-weight: 600; }
+
+  /* ============================================================= KURO */
+  .kuro { --bg:#14120d; --panel:#1b1812; --line:#2b2821; --ink:#ece7db; --dim:#8f897b; --amber:#f0892f; --amber2:#ffb968;
+    display: grid; grid-template-columns: 210px 1fr 300px; min-height: 620px; background: var(--bg); color: var(--ink);
+    font-family: system-ui, sans-serif; }
+  .kuro .rail { border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; }
+  .kuro .brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px 16px; }
+  .kuro .brand .wm { font-weight: 700; letter-spacing: -.02em; font-size: 17px; }
+  .kuro .brand .wm b { color: var(--amber); font-weight: 700; }
+  .kuro .nav { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+  .kuro .nav li { font-size: 13.5px; color: var(--dim); padding: 8px 10px; border-radius: 7px; cursor: default; }
+  .kuro .nav li.sel { color: var(--ink); background: #241f16; box-shadow: inset 2px 0 0 var(--amber); }
+  .kuro .nav li:hover:not(.sel) { color: var(--ink); }
+  .kuro .railfoot { margin-top: auto; font: 11px ui-monospace, monospace; color: var(--dim); padding: 8px 10px; border-top: 1px solid var(--line); }
+  .kuro .railfoot b { color: var(--amber2); font-weight: 600; }
+
+  .kuro .main { padding: 20px 22px; overflow: hidden; }
+  .kuro .h { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
+  .kuro .h h2 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+  .kuro .h .meta { font: 11.5px ui-monospace, monospace; color: var(--dim); }
+  .kuro .sub { color: var(--dim); font-size: 13px; margin: 0 0 18px; }
+  .kuro .matrix { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .kuro .cell { background: var(--panel); padding: 13px 14px; }
+  .kuro .cell .top { display: flex; align-items: center; gap: 9px; }
+  .kuro .cell .tick { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .kuro .cell .nm { font-size: 13.5px; font-weight: 600; }
+  .kuro .cell .st { margin-left: auto; font: 10.5px ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
+  .kuro .cell .st.run { color: var(--amber2); }
+  .kuro .cell .dt { font-size: 12px; color: var(--dim); margin-top: 7px; line-height: 1.45; }
+  .kuro .bar { height: 2px; background: #2b2821; margin-top: 10px; border-radius: 2px; overflow: hidden; }
+  .kuro .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--amber2)); }
+
+  .kuro .side { border-left: 1px solid var(--line); padding: 18px 16px; background: #171511; }
+  .kuro .gpu { border: 1px solid var(--line); border-radius: 10px; padding: 13px; margin-bottom: 14px; }
+  .kuro .gpu h3 { margin: 0 0 10px; font: 11px ui-monospace, monospace; letter-spacing: .08em; color: var(--dim); }
+  .kuro .gpu .row { display: flex; justify-content: space-between; font: 12px ui-monospace, monospace; padding: 4px 0; }
+  .kuro .gpu .row span:last-child { color: var(--amber2); }
+  .kuro .ring { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .kuro .ring svg { flex: none; }
+  .kuro .ring .lab { font: 11px ui-monospace, monospace; color: var(--dim); line-height: 1.5; }
+  .kuro .q h3 { margin: 4px 0 10px; font: 11px ui-monospace, monospace; letter-spacing: .08em; color: var(--dim); }
+  .kuro .q .item { font-size: 12.5px; padding: 8px 0; border-bottom: 1px solid var(--line); color: var(--dim); display: flex; gap: 8px; }
+  .kuro .q .item b { color: var(--ink); font-weight: 600; }
+  .kuro .q .item .d { width: 6px; height: 6px; border-radius: 50%; margin-top: 5px; flex: none; background: var(--amber); }
+  .kuro .live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 0 rgba(240,137,47,.6); animation: kpulse 1.8s infinite; }
+  @keyframes kpulse { 0%{box-shadow:0 0 0 0 rgba(240,137,47,.5)} 70%{box-shadow:0 0 0 7px rgba(240,137,47,0)} 100%{box-shadow:0 0 0 0 rgba(240,137,47,0)} }
+
+  /* ============================================================= WASHI */
+  .washi { --bg:#e7e5de; --panel:#f3f2ed; --ink:#1c1b18; --dim:#726f66; --line:#d2cfc5; --seal:#b23a2e; --amber:#d9842f;
+    display: grid; grid-template-columns: 236px 1fr; min-height: 620px; background: var(--bg); color: var(--ink);
+    font-family: system-ui, sans-serif; }
+  .washi .rail { padding: 26px 22px; border-right: 1px solid var(--line); }
+  .washi .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
+  .washi .brand .wm { font-family: Iowan Old Style, "Palatino Linotype", Georgia, serif; font-size: 22px; letter-spacing: .01em; }
+  .washi .brand .wm b { font-weight: 600; }
+  .washi .brand .wm small { color: var(--dim); font-size: 12px; font-family: system-ui; display: block; letter-spacing: .14em; margin-top: 2px; }
+  .washi .nav { list-style: none; margin: 0; padding: 0; }
+  .washi .nav li { font-size: 14px; color: var(--dim); padding: 9px 0; cursor: default; display: flex; align-items: center; gap: 12px; }
+  .washi .nav li::before { content: ""; width: 14px; height: 1px; background: var(--line); }
+  .washi .nav li.sel { color: var(--ink); font-weight: 600; }
+  .washi .nav li.sel::before { width: 14px; height: 2px; background: var(--seal); }
+  .washi .nav li:hover:not(.sel) { color: var(--ink); }
+
+  .washi .main { padding: 30px 40px; }
+  .washi .masthead { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 24px; }
+  .washi .masthead h2 { margin: 0; font-family: Iowan Old Style, "Palatino Linotype", Georgia, serif; font-weight: 600; font-size: 28px; letter-spacing: -.01em; }
+  .washi .masthead p { margin: 4px 0 0; color: var(--dim); font-size: 13.5px; }
+  .washi .masthead .engine { text-align: right; font-size: 12.5px; color: var(--dim); line-height: 1.6; }
+  .washi .masthead .engine b { color: var(--ink); }
+  .washi .masthead .seal { display: inline-flex; align-items: center; gap: 7px; color: var(--seal); font-weight: 600; }
+  .washi .masthead .seal i { width: 7px; height: 7px; border-radius: 50%; background: var(--seal); }
+
+  .washi .roster { display: flex; flex-direction: column; }
+  .washi .person { display: grid; grid-template-columns: 150px 1fr auto; align-items: center; gap: 20px; padding: 15px 4px; border-bottom: 1px solid var(--line); }
+  .washi .person:last-child { border-bottom: 0; }
+  .washi .person .who { display: flex; align-items: center; gap: 11px; }
+  .washi .person .mono { width: 9px; height: 9px; border-radius: 2px; transform: rotate(45deg); flex: none; }
+  .washi .person .nm { font-weight: 600; font-size: 14.5px; }
+  .washi .person .role { font-size: 12px; color: var(--dim); }
+  .washi .person .task { font-size: 13px; color: var(--dim); }
+  .washi .person .task b { color: var(--ink); font-weight: 500; }
+  .washi .person .state { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+  .washi .person .state.live { color: var(--seal); }
+  .washi .person .state.live::before { content: "●"; margin-right: 6px; font-size: 8px; vertical-align: middle; }
+
+  /* ============================================================= FORGE */
+  .forge { --bg:#1a1e24; --panel:#222831; --ink:#eef1f4; --dim:#8b95a3; --line:#333b46; --ember:#ff7a33; --ember2:#ffd0a6; --steel:#5b94c4;
+    display: grid; grid-template-columns: 64px 1fr; min-height: 620px; background: var(--bg); color: var(--ink);
+    font-family: system-ui, sans-serif; }
+  .forge .gutter { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 4px; background: #161a1f; }
+  .forge .gutter .mk { margin-bottom: 14px; }
+  .forge .gutter .g { writing-mode: vertical-rl; font: 10px ui-monospace, monospace; letter-spacing: .18em; color: var(--dim); padding: 10px 0; text-transform: uppercase; cursor: default; }
+  .forge .gutter .g.sel { color: var(--ember); }
+  .forge .body { display: grid; grid-template-rows: auto 1fr; }
+  .forge .plate { display: flex; align-items: center; gap: 16px; padding: 18px 26px; border-bottom: 1px solid var(--line); }
+  .forge .plate .wm { font-family: "Arial Narrow", "Roboto Condensed", system-ui; font-stretch: condensed; font-weight: 800; font-size: 26px; letter-spacing: .02em; text-transform: uppercase; }
+  .forge .plate .wm b { color: var(--ember); }
+  .forge .plate .tag { font: 11px ui-monospace, monospace; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }
+  .forge .plate .tag b { color: var(--ember2); }
+  .forge .plate .spacer { margin-left: auto; }
+  .forge .plate .gpu { display: flex; gap: 20px; }
+  .forge .plate .gpu div { font: 11.5px ui-monospace, monospace; color: var(--dim); }
+  .forge .plate .gpu b { color: var(--ink); display: block; font-size: 14px; font-family: system-ui; font-weight: 700; }
+
+  .forge .work { padding: 22px 26px; }
+  .forge .sechead { display: flex; align-items: baseline; gap: 12px; margin: 0 0 16px; }
+  .forge .sechead h2 { margin: 0; font-family: "Arial Narrow", "Roboto Condensed", system-ui; font-stretch: condensed; text-transform: uppercase; letter-spacing: .03em; font-size: 20px; font-weight: 800; }
+  .forge .sechead .rule { flex: 1; height: 1px; background: var(--line); }
+  .forge .sechead .n { font: 11px ui-monospace, monospace; color: var(--dim); }
+  .forge .plates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .forge .unit { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--edge, var(--line)); border-radius: 6px; padding: 13px 14px; }
+  .forge .unit .top { display: flex; align-items: center; justify-content: space-between; }
+  .forge .unit .nm { font-weight: 700; font-size: 14px; letter-spacing: .01em; }
+  .forge .unit .code { font: 10px ui-monospace, monospace; color: var(--dim); }
+  .forge .unit .st { font: 10px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin-top: 8px; }
+  .forge .unit .st.run { color: var(--ember2); }
+  .forge .unit .dt { font-size: 12px; color: var(--dim); margin-top: 6px; line-height: 1.45; min-height: 34px; }
+  .forge .unit .meter { height: 3px; background: #333b46; border-radius: 3px; margin-top: 4px; overflow: hidden; }
+  .forge .unit .meter i { display: block; height: 100%; background: var(--ember); }
+  .forge .pipe { display: flex; gap: 0; margin-top: 20px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .forge .pipe .stg { flex: 1; padding: 11px 13px; border-right: 1px solid var(--line); font-size: 12px; }
+  .forge .pipe .stg:last-child { border-right: 0; }
+  .forge .pipe .stg .k { font: 10px ui-monospace, monospace; color: var(--dim); }
+  .forge .pipe .stg .v { margin-top: 4px; font-weight: 600; }
+  .forge .pipe .stg.done .v { color: var(--steel); }
+  .forge .pipe .stg.now { background: #2a3139; }
+  .forge .pipe .stg.now .v { color: var(--ember); }
+</style>
+</head>
+<body>
+  <div class="explain">
+    <h1>Shiba10G — three directions for the interface</h1>
+    <p>Same screen (your Kennel / team view, with the real roster and GPU status) drawn three ways. The Shiba name stays and each keeps a refined Shiba crest — no cartoon. Flip between them; the caption under each explains the idea and where it's strongest.</p>
+  </div>
+
+  <div class="switch" role="tablist" id="sw">
+    <button data-k="kuro" aria-pressed="true"><span class="sw" style="background:#f0892f"></span><span class="nm">Kuro</span><div class="ds">Dark operations cockpit · warm graphite + Shiba amber · live telemetry</div></button>
+    <button data-k="washi" aria-pressed="false"><span class="sw" style="background:#b23a2e"></span><span class="nm">Washi</span><div class="ds">Calm premium instrument · paper + ink + one seal-red accent</div></button>
+    <button data-k="forge" aria-pressed="false"><span class="sw" style="background:#ff7a33"></span><span class="nm">Forge</span><div class="ds">Engineered / industrial · cool steel + molten ember · structural grid</div></button>
+  </div>
+
+  <div class="stage">
+    <div class="frame">
+      <div class="titlebar"><i></i><i></i><i></i><span>Shiba10G</span></div>
+
+      <!-- ============ KURO ============ -->
+      <div class="screen on" id="s-kuro">
+        <div class="kuro">
+          <aside class="rail">
+            <div class="brand" id="brand-kuro"></div>
+            <ul class="nav" id="nav-kuro"></ul>
+            <div class="railfoot">GPU <b>Arc B570</b> · 10 GB<br>engine <b>ready</b></div>
+          </aside>
+          <main class="main">
+            <div class="h"><h2>Team</h2><div class="meta">3 active · 1 queued</div></div>
+            <p class="sub">Mission: build a cold-storage crypto wallet on <b style="color:#ffb968">D:\\</b></p>
+            <div class="matrix" id="mx-kuro"></div>
+          </main>
+          <aside class="side">
+            <div class="gpu">
+              <h3>LOCAL COMPUTE</h3>
+              <div class="row"><span>model</span><span>Qwen3-8B</span></div>
+              <div class="row"><span>throughput</span><span>42 tok/s</span></div>
+              <div class="row"><span>VRAM</span><span>8.6 / 10 GB</span></div>
+              <div class="ring">
+                <svg width="52" height="52" viewBox="0 0 52 52"><circle cx="26" cy="26" r="22" fill="none" stroke="#2b2821" stroke-width="6"/><circle cx="26" cy="26" r="22" fill="none" stroke="#f0892f" stroke-width="6" stroke-linecap="round" stroke-dasharray="138" stroke-dashoffset="19" transform="rotate(-90 26 26)"/></svg>
+                <div class="lab">86% of VRAM<br>fully GPU-resident</div>
+              </div>
+            </div>
+            <div class="q">
+              <h3><span class="live"></span> ACTIVE QUEUE</h3>
+              <div class="item"><span class="d"></span><div><b>Code</b> — key generation + signing</div></div>
+              <div class="item"><span class="d"></span><div><b>Security</b> — audit against drainers</div></div>
+              <div class="item"><span class="d" style="background:#4a4336"></span><div style="color:#8f897b"><b style="color:#8f897b">Docs</b> — queued</div></div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- ============ WASHI ============ -->
+      <div class="screen" id="s-washi">
+        <div class="washi">
+          <aside class="rail">
+            <div class="brand" id="brand-washi"></div>
+            <ul class="nav" id="nav-washi"></ul>
+          </aside>
+          <main class="main">
+            <div class="masthead">
+              <div><h2>Team</h2><p>Building a cold-storage crypto wallet on D:\\</p></div>
+              <div class="engine">
+                <div class="seal"><i></i> Engine ready</div>
+                <div>Qwen3-8B · <b>42 tok/s</b></div>
+                <div>Arc B570 · 8.6 / 10 GB</div>
+              </div>
+            </div>
+            <div class="roster" id="rs-washi"></div>
+          </main>
+        </div>
+      </div>
+
+      <!-- ============ FORGE ============ -->
+      <div class="screen" id="s-forge">
+        <div class="forge">
+          <aside class="gutter" id="gut-forge"></aside>
+          <div class="body">
+            <div class="plate">
+              <span class="mk" id="mk-forge"></span>
+              <div class="wm">SHIBA<b>10G</b></div>
+              <span class="tag">ENGINE <b>READY</b></span>
+              <div class="spacer"></div>
+              <div class="gpu">
+                <div>GPU<b>Arc B570</b></div>
+                <div>VRAM<b>8.6 / 10</b></div>
+                <div>RATE<b>42 t/s</b></div>
+              </div>
+            </div>
+            <div class="work">
+              <div class="sechead"><h2>Team</h2><span class="rule"></span><span class="n">9 UNITS · 3 ACTIVE</span></div>
+              <div class="plates" id="pl-forge"></div>
+              <div class="pipe">
+                <div class="stg done"><div class="k">01</div><div class="v">Research</div></div>
+                <div class="stg done"><div class="k">02</div><div class="v">Design</div></div>
+                <div class="stg now"><div class="k">03</div><div class="v">Build ▸</div></div>
+                <div class="stg"><div class="k">04</div><div class="v">Audit</div></div>
+                <div class="stg"><div class="k">05</div><div class="v">Test</div></div>
+                <div class="stg"><div class="k">06</div><div class="v">Ship</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+    <p class="caption" id="cap"></p>
+  </div>
+
+<script>
+const NAV = ["Kennel","Chat","Roundtable","Live","Missions","Agents","Knowledge","Tools","Models","Settings","Logs"];
+const AGENTS = [
+  {n:"Lead",     c:"#f0892f", code:"LD", role:"Runs the team",        state:"run",  s:"Coordinating", dt:"Assigning the wallet build across the team", p:70},
+  {n:"Research", c:"#60a5fa", code:"RS", role:"Web research, sources", state:"done", s:"Done",        dt:"BIP39/BIP44 + signing standards gathered",   p:100},
+  {n:"Code",     c:"#c084fc", code:"CD", role:"Builds applications",   state:"run",  s:"Working",     dt:"Key generation + PSBT signing in Python",     p:55},
+  {n:"Build",    c:"#2dd4bf", code:"BD", role:"Compiles & packages",   state:"run",  s:"Working",     dt:"Packaging the signed build for D:\\",          p:40},
+  {n:"Security", c:"#f87171", code:"SC", role:"Audits code & deps",    state:"run",  s:"Working",     dt:"Checking against drainers & unsafe approvals",p:30},
+  {n:"QA",       c:"#a3e635", code:"QA", role:"Tests & breaks things", state:"idle", s:"Queued",      dt:"Waiting on a build to test",                  p:0},
+  {n:"Docs",     c:"#f472b6", code:"DC", role:"READMEs & guides",      state:"idle", s:"Queued",      dt:"Will write setup + recovery guide",           p:0},
+  {n:"Guardian", c:"#facc15", code:"GD", role:"Watches your PC",       state:"watch",s:"Monitoring",  dt:"Intrusion watch on PC, network & Shiba10G",   p:100},
+  {n:"Akita",    c:"#e2e8f0", code:"AK", role:"Uses the finished app", state:"idle", s:"Queued",      dt:"Will drive every feature once it runs",       p:0},
+];
+const CAPS = {
+  kuro: "<b>Kuro.</b> A mission-control cockpit for software that runs on your own machine. Warm graphite (not flat black) with a single Shiba-amber signature; monospace is used only where there's real telemetry — VRAM, throughput, queue — so it reads as an instrument, not a toy. The left spine, agent matrix and live GPU rail put everything the team is doing on one dense screen. Strongest if you mostly watch the team work and want power-user density. Ships with a face like Inter + a mono (JetBrains Mono) for data.",
+  washi: "<b>Washi.</b> A calm, premium instrument that nods to the Shiba's Japanese roots without costume. A cool paper ground, ink-black text, and one disciplined seal-red (hanko) accent that marks only what's live — everything else stays quiet. The team is a roster with vertical rhythm, not a grid of candy-colored cards; agent color survives as a small diamond, not a wash. Strongest if you want it to feel considered and uncluttered. A refined serif (Iowan / Fraunces) for the wordmark, a clean grotesk for everything else.",
+  forge: "<b>Forge.</b> Engineered and industrial — Shiba10G as a build machine. Cool steel with a molten-ember accent (the warm Shiba color against cold metal), a visible structural grid, condensed nameplates, and a left index gutter. The mission pipeline is shown as numbered stages because it genuinely is a sequence. Agent units carry a code and a capability meter. Strongest if you want it to feel heavy-duty and precise. Condensed display (Oswald / Saira) over a precise sans."
+};
+
+// refined geometric Shiba crest; `col` is the accent, `two` a secondary
+function crest(size, col, two) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+    <path d="M9 20 L13 5 L24 15 Z" fill="${col}"/>
+    <path d="M39 20 L35 5 L24 15 Z" fill="${col}"/>
+    <path d="M8 19 C8 14 16 11 24 11 C32 11 40 14 40 19 L37 33 C35 40 30 44 24 44 C18 44 13 40 11 33 Z" fill="${col}"/>
+    <path d="M14 23 C17 20 21 19 24 19 C27 19 31 20 34 23 L32 31 C30 35 27 37 24 37 C21 37 18 35 16 31 Z" fill="${two}"/>
+    <circle cx="18.5" cy="25" r="2.1" fill="${col}"/>
+    <circle cx="29.5" cy="25" r="2.1" fill="${col}"/>
+    <path d="M22 31 L26 31 L24 34 Z" fill="${col}"/>
+  </svg>`;
+}
+
+// build nav lists
+function navHTML(cls) { return NAV.map((n,i)=>`<li class="${i===0?'sel':''}">${n}</li>`).join(""); }
+document.getElementById("nav-kuro").innerHTML = navHTML();
+document.getElementById("nav-washi").innerHTML = navHTML();
+
+// KURO brand + matrix
+document.getElementById("brand-kuro").innerHTML = crest(26,"#f0892f","#2a2419") + `<div class="wm">Shiba<b>10G</b></div>`;
+document.getElementById("mx-kuro").innerHTML = AGENTS.map(a=>`
+  <div class="cell">
+    <div class="top"><span class="tick" style="background:${a.c}"></span><span class="nm">${a.n}</span>
+      <span class="st ${a.state==='run'?'run':''}">${a.s}</span></div>
+    <div class="dt">${a.dt}</div>
+    ${a.p>0?`<div class="bar"><i style="width:${a.p}%"></i></div>`:''}
+  </div>`).join("");
+
+// WASHI brand + roster
+document.getElementById("brand-washi").innerHTML = crest(34,"#1c1b18","#b23a2e") + `<div class="wm"><b>Shiba</b>10G<small>LOCAL AGENT TEAM</small></div>`;
+document.getElementById("rs-washi").innerHTML = AGENTS.map(a=>{
+  const live = a.state==='run'||a.state==='watch';
+  return `<div class="person">
+    <div class="who"><span class="mono" style="background:${a.c}"></span><div><div class="nm">${a.n}</div><div class="role">${a.role}</div></div></div>
+    <div class="task"><b>${a.dt}</b></div>
+    <div class="state ${live?'live':''}">${a.s}</div>
+  </div>`;
+}).join("");
+
+// FORGE gutter + plates
+document.getElementById("mk-forge").innerHTML = crest(30,"#ff7a33","#2a3139");
+document.getElementById("gut-forge").innerHTML =
+  `<span class="mk">${crest(30,"#ff7a33","#161a1f")}</span>` +
+  NAV.map((n,i)=>`<span class="g ${i===0?'sel':''}">${n}</span>`).join("");
+document.getElementById("pl-forge").innerHTML = AGENTS.map(a=>`
+  <div class="unit" style="--edge:${a.c}">
+    <div class="top"><span class="nm">${a.n}</span><span class="code">${a.code}</span></div>
+    <div class="dt">${a.dt}</div>
+    <div class="st ${a.state==='run'?'run':''}">${a.s}</div>
+    ${a.p>0?`<div class="meter"><i style="width:${a.p}%"></i></div>`:''}
+  </div>`).join("");
+
+// switcher
+const cap = document.getElementById("cap");
+function show(k){
+  document.querySelectorAll(".screen").forEach(s=>s.classList.toggle("on", s.id==="s-"+k));
+  document.querySelectorAll("#sw button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.k===k));
+  cap.innerHTML = CAPS[k];
+}
+document.querySelectorAll("#sw button").forEach(b=>b.addEventListener("click",()=>show(b.dataset.k)));
+show("kuro");
+</script>
+</body>
+</html>
