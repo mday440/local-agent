@@ -1748,6 +1748,7 @@ async function runAgent(agentId, history, view, depth, task) {
             result = wrapUntrusted("an image", result);
           }
           logEvent(agentId, bad ? "error" : "result", bad ? errorLine(result) : firstLine(result.replace(/^\[UNTRUSTED[^\]]*\]\n/, "")));
+          if (window.workHook) try { window.workHook(agentId, name, args, result, bad); } catch {}
           showTool(view, name, args, result, false);
         } else if (pre[tc.id]) {
           result = pre[tc.id];
@@ -1818,6 +1819,7 @@ async function runAgent(agentId, history, view, depth, task) {
             if (CHANGES.has(name) && !bad) unverified = true;
             if (name === "run_shell") unverified = false;
             logEvent(agentId, bad ? "error" : "result", bad ? errorLine(result) : firstLine(result));
+            if (window.workHook) try { window.workHook(agentId, name, args, result, bad); } catch {}
             if (bad) {
               rec.errors.push(`${name} ${shortArgs(name, args).slice(0, 80)}: ${firstLine(result.replace(/^exit code: \d+\n?/, ""), 160)}`);
               failures++;

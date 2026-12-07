@@ -74,6 +74,59 @@ async function rtSpeak(agentId, subject, transcript, role, focus) {
   return splitThinking(resp?.choices?.[0]?.message?.content || "").clean.trim() || "(no reply)";
 }
 
+// Live work panel: shows the code being written, commands run, builds/tests, and screenshots as the
+// agents work during a roundtable. Driven by window.workHook, which the agent loop calls per tool.
+function rtWorkClear() {
+  const f = $("rtWorkFeed");
+  if (f) f.innerHTML = '<div class="rt-empty muted" style="padding:8px">Waiting for the team to start working…</div>';
+}
+function rtWorkRender(agentId, name, args, result, bad) {
+  const feed = $("rtWorkFeed");
+  if (!feed) return;
+  const ph = feed.querySelector(".rt-empty"); if (ph) ph.remove();
+  name = String(name || "tool");
+  args = args || {};
+  const color = AGENT_DEFS[agentId] ? AGENT_DEFS[agentId].color : "#9aa4b2";
+  const who = AGENT_DEFS[agentId] ? AGENT_DEFS[agentId].name : String(agentId || "");
+  let icon = "•", head = name.replace(/_/g, " "), bodyText = "", img = "";
+  const res = String(result || "");
+  if (name === "write_file") { icon = "✎"; head = `wrote ${args.path || ""}`; bodyText = String(args.content || ""); }
+  else if (name === "edit_file") { icon = "✎"; head = `edited ${args.path || ""}`; bodyText = (args.old_text ? `- ${args.old_text}\n` : "") + `+ ${args.new_text || ""}`; }
+  else if (name === "run_shell") { icon = "⚙"; head = String(args.command || "command").slice(0, 120); bodyText = res; }
+  else if (name === "dev_env") { icon = "⚙"; head = "checked installed tools"; bodyText = res; }
+  else if (name === "blender_run") { icon = "▲"; head = `blender ${args.script || ""}`; bodyText = res; }
+  else if (name === "app") { icon = "🖱"; head = `app: ${args.action || ""} ${args.target || args.text || ""}`.slice(0, 120); bodyText = res; }
+  else if (name === "git") { icon = "⎇"; head = `git ${args.command || ""}`.slice(0, 120); bodyText = res; }
+  else if (name === "http_request") { icon = "🌐"; head = `${(args.method || "GET").toUpperCase()} ${args.url || ""}`.slice(0, 120); bodyText = res.slice(0, 1500); }
+  else if (name === "read_file") { icon = "📄"; head = `read ${args.path || ""}`; }
+  else if (name === "list_dir") { icon = "📁"; head = `listed ${args.path || "."}`; }
+  else { bodyText = res.slice(0, 800); }
+  if (/^data:image\//.test(res)) { img = `<img src="${res}" style="max-width:100%;border-radius:6px;margin-top:6px"/>`; bodyText = ""; }
+  const safeBody = bodyText ? `<pre class="rt-work-pre">${escapeHtml(bodyText.slice(0, 4000))}</pre>` : "";
+  const el = document.createElement("div");
+  el.className = "rt-work-item" + (bad ? " err" : "");
+  el.innerHTML = `<div class="rt-work-top"><span class="rt-work-icon">${icon}</span><span style="color:${color}">${escapeHtml(who)}</span> <span class="muted">${escapeHtml(head)}</span></div>${safeBody}${img}`;
+  feed.appendChild(el);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+// In work mode, an agent actually DOES its part using its full toolset (runAgent), then reports back
+// into the discussion. Its step-by-step runs on its own Kennel card; the roundtable shows the report.
+async function rtWorkTurn(id, S) {
+  const convo = S.transcript.map((m) => `${AGENT_DEFS[m.id] ? AGENT_DEFS[m.id].name : "User"}: ${m.text}`).join("\n\n").slice(-6000);
+  const task =
+    `Team roundtable — subject: ${S.subject}.${S.focus ? ` Current focus: ${S.focus}.` : ""}\n\n` +
+    `Discussion so far:\n${convo || "(you're first)"}\n\n` +
+    `Your job now, ${AGENT_DEFS[id].name}: propose your contribution AND actually do your part of the work using your tools — create/edit/run files in the workspace, test, etc. Build toward the subject${S.focus ? " and the current focus" : ""}. When finished, give a short report: what you did, what you found, and what you suggest next for the team.`;
+  const view = { root: id, container: document.createElement("div") }; // off-screen; details go to the agent's card/logs
+  try {
+    const report = await runAgent(id, [{ role: "user", content: task }], view, 0, `Roundtable: ${S.subject.slice(0, 60)}`);
+    return report || "(did the work; no written report)";
+  } catch (e) {
+    return `(couldn't complete its part: ${e})`;
+  }
+}
+
 // The core loop, driven by rtState. Works for a fresh start and for resume (rtState.opened/round/focus
 // carry the progress). State is saved after every turn so an interruption loses at most one turn.
 async function runRoundtable() {
@@ -86,6 +139,13 @@ async function runRoundtable() {
   $("rtSave").disabled = true;
   if ($("rtResume")) $("rtResume").disabled = true;
   const S = rtState;
+  if (S.work) {
+    $("rtWorkPanel").classList.remove("hidden");
+    if (!$("rtWorkFeed").children.length) rtWorkClear();
+    window.workHook = rtWorkRender; // the agent loop calls this per tool while work mode runs
+  } else {
+    $("rtWorkPanel").classList.add("hidden");
+  }
   const status = $("rtStatus");
   const say = (id, role) =>
     (status.textContent = `${AGENT_DEFS[id].name} is ${role === "summary" ? "summing up" : role === "moderate" ? "checking what's left" : "thinking"}…`);
@@ -107,8 +167,8 @@ async function runRoundtable() {
       for (const id of S.picks) {
         if (rtStop) break;
         if (!AGENT_DEFS[id]) continue;
-        say(id);
-        const t = await rtSpeak(id, S.subject, S.transcript, "turn", S.focus);
+        status.textContent = `${AGENT_DEFS[id].name} is ${S.work ? "working" : "thinking"}…`;
+        const t = S.work ? await rtWorkTurn(id, S) : await rtSpeak(id, S.subject, S.transcript, "turn", S.focus);
         if (rtStop) break;
         S.transcript.push({ id, text: t });
         rtAdd(id, t);
@@ -146,6 +206,7 @@ async function runRoundtable() {
   } finally {
     rtRunning = false;
     rtStop = false;
+    window.workHook = null;
     $("rtStart").disabled = false;
     $("rtStop").disabled = true;
     if ($("rtResume")) $("rtResume").disabled = !rtState;
@@ -186,9 +247,10 @@ async function startRoundtable() {
   if (!picks.length) return $("rtStatus") && ($("rtStatus").textContent = "Pick at least one agent.");
   if (running.size) return alertBox("Some agents are busy. Let them finish (or stop them) before a roundtable.");
   const continuous = $("rtContinuous") && $("rtContinuous").checked;
+  const work = $("rtWork") && $("rtWork").checked;
   const rounds = continuous ? 20 : (Number($("rtRounds").value) || 2); // 20 = safety cap; the Lead ends it sooner, or you Stop
   $("rtTranscript").innerHTML = "";
-  rtState = { subject, picks, rounds, continuous, transcript: [], round: 0, focus: "", opened: false, covered: false };
+  rtState = { subject, picks, rounds, continuous, work, transcript: [], round: 0, focus: "", opened: false, covered: false };
   saveRtState();
   runRoundtable();
 }
@@ -207,10 +269,12 @@ function restoreRoundtable() {
   rtState = s;
   if ($("rtSubject")) $("rtSubject").value = s.subject || "";
   if ($("rtContinuous")) $("rtContinuous").checked = !!s.continuous;
+  if ($("rtWork")) $("rtWork").checked = !!s.work;
   if (!s.continuous && $("rtRounds")) $("rtRounds").value = String(s.rounds || 2);
   [...$("rtAgents").querySelectorAll("input")].forEach((i) => (i.checked = (s.picks || []).includes(i.value)));
   $("rtTranscript").innerHTML = "";
   for (const m of s.transcript) rtAdd(m.id, m.text);
+  if (s.work && $("rtWorkPanel")) { $("rtWorkPanel").classList.remove("hidden"); rtWorkClear(); }
   if ($("rtResume")) $("rtResume").disabled = false;
   $("rtStatus").textContent = "A previous discussion was interrupted — press Resume to continue, or Start a new one.";
 }

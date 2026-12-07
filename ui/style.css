@@ -345,7 +345,17 @@ button.mrow:hover { background: var(--panel-2); }
 .rt-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
 .rt-rounds { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, #9aa4b2); }
 #view-roundtable { padding: 20px 24px; overflow: hidden; }
+.rt-main { display: flex; gap: 14px; flex: 1; min-height: 0; }
 .rt-transcript { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; }
+.rt-workpanel { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); min-height: 0; }
+.rt-workpanel.hidden { display: none; }
+.rt-work-head { padding: 8px 12px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; }
+.rt-work-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.rt-work-item { border-left: 3px solid rgba(255,255,255,0.12); padding-left: 10px; }
+.rt-work-item.err { border-left-color: #ef4444; }
+.rt-work-top { font-size: 12.5px; margin-bottom: 4px; }
+.rt-work-icon { display: inline-block; width: 16px; }
+.rt-work-pre { background: #0f0c0a; border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 320px; overflow-y: auto; margin: 0; }
 .rt-msg { display: flex; gap: 10px; align-items: flex-start; }
 .rt-msg .rt-pup { width: 40px; height: 40px; flex: none; }
 .rt-msg .rt-body { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 8px 12px; flex: 1; }
