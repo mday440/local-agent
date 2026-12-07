@@ -13,6 +13,7 @@
     const info = await invoke("app_info");
     $("appVersion").textContent = "v" + info.appVersion;
     seedHandoff(info.appVersion);
+    seedKnowledgePacks(info.appVersion);
   } catch {}
   await refreshModels();
   $("setupPup").innerHTML = shibaSvg("lead", false);
