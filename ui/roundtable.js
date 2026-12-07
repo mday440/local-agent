@@ -6,6 +6,7 @@ let rtRunning = false;
 let rtStop = false;
 let rtSummary = "";
 let rtState = null; // { subject, picks, rounds, continuous, transcript:[{id,text}], round, focus, opened, covered }
+let rtLessons = ""; // Team memory (shared rules) injected into every roundtable turn, loaded per run
 
 function saveRtState() {
   try { localStorage.setItem("rtState", JSON.stringify(rtState)); } catch {}
@@ -59,6 +60,10 @@ async function rtSpeak(agentId, subject, transcript, role, focus) {
       ? "You are the Lead. From this whole discussion, write the most important, reusable takeaways the team should remember for future work on this subject — each as ONE short, specific line. No numbering, no preamble, no commentary: output only the lines (aim for 4-8)."
       : "Respond to and build on what teammates already said — add new points, raise concerns, or propose something concrete. Keep it to 2-4 sentences. Don't repeat points already made.") +
     (focus ? `\nThis round, focus specifically on this aspect: ${focus}.` : "") +
+    "\nHonor every constraint the user put in the subject EXACTLY. If the user ruled something out (e.g. \"no API keys\"), do not discuss how to do it or propose steps toward it — find an approach that respects the constraint, or say plainly the goal can't be met within it. Do not reopen a decision the user has already made." +
+    (rtLessons.trim()
+      ? `\n\nHARD RULES set by the user and the team — these are binding; never propose, plan, or walk through steps for anything they forbid. The user has final say:\n${rtLessons.trim().slice(-2000)}`
+      : "") +
     "\nThis is a discussion only: do NOT use tools, write files, or call functions. Just talk.";
   const convo = transcript.length
     ? transcript.map((m) => `${AGENT_DEFS[m.id] ? AGENT_DEFS[m.id].name : "User"}: ${m.text}`).join("\n\n").slice(-7000)
@@ -139,6 +144,7 @@ async function runRoundtable() {
   $("rtSave").disabled = true;
   if ($("rtResume")) $("rtResume").disabled = true;
   const S = rtState;
+  rtLessons = await loadLessons("team").catch(() => ""); // bind the team's shared rules to every turn
   if (S.work) {
     $("rtWorkPanel").classList.remove("hidden");
     if (!$("rtWorkFeed").children.length) rtWorkClear();
