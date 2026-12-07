@@ -1,10 +1,19 @@
 // Roundtable: the whole team discusses a subject the user sets. The Lead opens, each chosen agent
-// weighs in across a few rounds, then the Lead sums up. Pure discussion — no tools, so it's light
-// and never hits tool-parse issues.
+// weighs in across rounds (or continuously, aspect by aspect), then the Lead sums up. Pure
+// discussion — no tools. State is saved as it goes, so an interrupted discussion can be resumed.
 
 let rtRunning = false;
 let rtStop = false;
 let rtSummary = "";
+let rtState = null; // { subject, picks, rounds, continuous, transcript:[{id,text}], round, focus, opened, covered }
+
+function saveRtState() {
+  try { localStorage.setItem("rtState", JSON.stringify(rtState)); } catch {}
+}
+function clearRtState() {
+  rtState = null;
+  try { localStorage.removeItem("rtState"); } catch {}
+}
 
 function renderRoundtableAgents() {
   const box = $("rtAgents");
@@ -63,6 +72,82 @@ async function rtSpeak(agentId, subject, transcript, role, focus) {
   return splitThinking(resp?.choices?.[0]?.message?.content || "").clean.trim() || "(no reply)";
 }
 
+// The core loop, driven by rtState. Works for a fresh start and for resume (rtState.opened/round/focus
+// carry the progress). State is saved after every turn so an interruption loses at most one turn.
+async function runRoundtable() {
+  if (rtRunning || !rtState) return;
+  rtRunning = true;
+  rtStop = false;
+  rtSummary = "";
+  $("rtStart").disabled = true;
+  $("rtStop").disabled = false;
+  $("rtSave").disabled = true;
+  if ($("rtResume")) $("rtResume").disabled = true;
+  const S = rtState;
+  const status = $("rtStatus");
+  const say = (id, role) =>
+    (status.textContent = `${AGENT_DEFS[id].name} is ${role === "summary" ? "summing up" : role === "moderate" ? "checking what's left" : "thinking"}…`);
+
+  try {
+    if (!S.opened) {
+      say("lead", "open");
+      const t = await rtSpeak("lead", S.subject, S.transcript, "open");
+      if (rtStop) throw "stopped";
+      S.transcript.push({ id: "lead", text: t });
+      rtAdd("lead", t);
+      S.opened = true;
+      saveRtState();
+    }
+
+    while (S.round < S.rounds && !rtStop) {
+      S.round++;
+      rtAdd(null, S.focus ? `— Round ${S.round}: ${S.focus} —` : `— Round ${S.round} —`, "rt-divider");
+      for (const id of S.picks) {
+        if (rtStop) break;
+        if (!AGENT_DEFS[id]) continue;
+        say(id);
+        const t = await rtSpeak(id, S.subject, S.transcript, "turn", S.focus);
+        if (rtStop) break;
+        S.transcript.push({ id, text: t });
+        rtAdd(id, t);
+        saveRtState();
+      }
+      if (rtStop) break;
+      if (S.continuous) {
+        status.textContent = "Lead is checking what's left to cover…";
+        const next = await rtSpeak("lead", S.subject, S.transcript, "moderate");
+        if (rtStop) break;
+        if (/^\s*done\b/i.test(next) || !next || next === "(no reply)") { S.covered = true; break; }
+        S.focus = next.split("\n")[0].replace(/^[-*\d.\s]+/, "").slice(0, 120);
+        saveRtState();
+      }
+    }
+
+    if (!rtStop) {
+      say("lead", "summary");
+      rtSummary = await rtSpeak("lead", S.subject, S.transcript, "summary");
+      rtAdd("lead", rtSummary, "rt-summary");
+      $("rtSave").disabled = false;
+      status.textContent = S.continuous
+        ? (S.covered ? "Discussion complete — the team covered every aspect." : "Reached the round limit — summarized. Resume to go deeper.")
+        : "Discussion complete.";
+      clearRtState();
+    } else {
+      status.textContent = "Stopped — press Resume to pick up where you left off.";
+      saveRtState();
+    }
+  } catch (e) {
+    if (String(e) === "stopped") { status.textContent = "Stopped — press Resume to pick up where you left off."; saveRtState(); }
+    else { status.textContent = `Problem: ${e}`; saveRtState(); }
+  } finally {
+    rtRunning = false;
+    rtStop = false;
+    $("rtStart").disabled = false;
+    $("rtStop").disabled = true;
+    if ($("rtResume")) $("rtResume").disabled = !rtState;
+  }
+}
+
 async function startRoundtable() {
   if (rtRunning) return;
   const subject = $("rtSubject").value.trim();
@@ -72,70 +157,36 @@ async function startRoundtable() {
   if (running.size) return alertBox("Some agents are busy. Let them finish (or stop them) before a roundtable.");
   const continuous = $("rtContinuous") && $("rtContinuous").checked;
   const rounds = continuous ? 20 : (Number($("rtRounds").value) || 2); // 20 = safety cap; the Lead ends it sooner, or you Stop
-
-  rtRunning = true;
-  rtStop = false;
-  rtSummary = "";
-  $("rtStart").disabled = true;
-  $("rtStop").disabled = false;
-  $("rtSave").disabled = true;
   $("rtTranscript").innerHTML = "";
-  const status = $("rtStatus");
-  const transcript = [];
-  const say = (id, role) => (status.textContent = `${AGENT_DEFS[id].name} is ${role === "summary" ? "summing up" : "thinking"}…`);
+  rtState = { subject, picks, rounds, continuous, transcript: [], round: 0, focus: "", opened: false, covered: false };
+  saveRtState();
+  runRoundtable();
+}
 
-  try {
-    // Lead opens
-    say("lead", "open");
-    let text = await rtSpeak("lead", subject, transcript, "open");
-    if (rtStop) throw "stopped";
-    transcript.push({ id: "lead", text });
-    rtAdd("lead", text);
+function resumeRoundtable() {
+  if (rtRunning || !rtState) return;
+  $("rtStatus").textContent = "Resuming…";
+  runRoundtable();
+}
 
-    let focus = "";
-    let covered = false;
-    for (let r = 1; r <= rounds && !rtStop; r++) {
-      rtAdd(null, focus ? `— Round ${r}: ${focus} —` : `— Round ${r} —`, "rt-divider");
-      for (const id of picks) {
-        if (rtStop) break;
-        say(id);
-        text = await rtSpeak(id, subject, transcript, "turn", focus);
-        if (rtStop) break;
-        transcript.push({ id, text });
-        rtAdd(id, text);
-      }
-      if (rtStop) break;
-      if (continuous) {
-        // Lead decides the next uncovered aspect, or DONE when the subject is fully explored.
-        status.textContent = "Lead is checking what's left to cover…";
-        const next = await rtSpeak("lead", subject, transcript, "moderate");
-        if (/^\s*done\b/i.test(next) || !next || next === "(no reply)") { covered = true; break; }
-        focus = next.split("\n")[0].replace(/^[-*\d.\s]+/, "").slice(0, 120);
-      }
-    }
-
-    if (!rtStop) {
-      say("lead", "summary");
-      rtSummary = await rtSpeak("lead", subject, transcript, "summary");
-      rtAdd("lead", rtSummary, "rt-summary");
-      $("rtSave").disabled = false;
-      status.textContent = continuous
-        ? (covered ? "Discussion complete — the team covered every aspect." : "Reached the round limit — summarized. Start again to go deeper.")
-        : "Discussion complete.";
-    } else {
-      status.textContent = "Stopped.";
-    }
-  } catch (e) {
-    status.textContent = String(e) === "stopped" ? "Stopped." : `Problem: ${e}`;
-  } finally {
-    rtRunning = false;
-    rtStop = false;
-    $("rtStart").disabled = false;
-    $("rtStop").disabled = true;
-  }
+// On load, restore an interrupted discussion if one was saved.
+function restoreRoundtable() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem("rtState") || "null"); } catch {}
+  if (!s || !s.transcript || !s.transcript.length) return;
+  rtState = s;
+  if ($("rtSubject")) $("rtSubject").value = s.subject || "";
+  if ($("rtContinuous")) $("rtContinuous").checked = !!s.continuous;
+  if (!s.continuous && $("rtRounds")) $("rtRounds").value = String(s.rounds || 2);
+  [...$("rtAgents").querySelectorAll("input")].forEach((i) => (i.checked = (s.picks || []).includes(i.value)));
+  $("rtTranscript").innerHTML = "";
+  for (const m of s.transcript) rtAdd(m.id, m.text);
+  if ($("rtResume")) $("rtResume").disabled = false;
+  $("rtStatus").textContent = "A previous discussion was interrupted — press Resume to continue, or Start a new one.";
 }
 
 $("rtStart").addEventListener("click", startRoundtable);
+$("rtResume").addEventListener("click", resumeRoundtable);
 $("rtStop").addEventListener("click", () => {
   if (rtRunning) {
     rtStop = true;
@@ -156,3 +207,4 @@ $("rtSave").addEventListener("click", async () => {
 });
 
 renderRoundtableAgents();
+restoreRoundtable();
