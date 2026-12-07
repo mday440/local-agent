@@ -237,6 +237,10 @@ const SEED_PACKS = [
   { topic: "cryptography", file: "seed/cryptography-2-protocols.md", title: "Cryptographic protocols & key management" },
   { topic: "cryptography", file: "seed/cryptography-3-attacks-defense.md", title: "Cryptanalysis & implementation attacks (defensive)" },
   { topic: "cryptography", file: "seed/cryptography-4-engineering.md", title: "Secure cryptographic engineering" },
+  { topic: "crypto-security", file: "seed/crypto-security-1-attacks.md", title: "Crypto attacks and how they work (defensive)" },
+  { topic: "crypto-security", file: "seed/crypto-security-2-prevention.md", title: "Preventing crypto attacks: concrete defenses" },
+  { topic: "reverse-engineering", file: "seed/reverse-engineering-1-method.md", title: "Reverse engineering for auditing and defense" },
+  { topic: "reverse-engineering", file: "seed/reverse-engineering-2-crypto.md", title: "Reverse engineering applied to crypto (vetting/defense)" },
 ];
 async function seedKnowledgePacks(version) {
   if (settings.seededPacks === version) return;
@@ -254,6 +258,7 @@ async function seedKnowledgePacks(version) {
     }
     if (!settings.seededPacks) {
       await addLessons("team", ['The knowledge library has a professional "crypto-wallet" topic: blockchain and crypto fundamentals, keys/BIP39/BIP44, signing standards (ECDSA/Schnorr/EdDSA, PSBT, EIP-712), the required Python packages, key security and auditing, and real hardware-wallet engineering. search_knowledge it before any crypto/wallet/security work. There is also a senior-level "cryptography" topic (primitives, threshold/MPC, ZK, side-channel and implementation attacks, secure engineering) — consult it for anything cryptographic.'], "setup").catch(() => {});
+      await addLessons("team", ['Two more library topics: "crypto-security" (how crypto attacks work — drainers, approval/signature abuse, key-theft malware, contract exploits, supply-chain — and the concrete defenses against each; Security consults this to PREVENT attacks on the user\'s own wallets/funds/code) and "reverse-engineering" (static/dynamic analysis of binaries, EVM bytecode, dependencies and firmware, for AUDITING the user\'s own software and VETTING untrusted code before trusting it; Code and Security use it, in a sandbox, for defense only — never to attack others or extract anyone\'s keys). search_knowledge these before security-review, contract-vetting or malware-analysis work.'], "setup").catch(() => {});
     }
     settings.seededPacks = version;
     saveSettings();
