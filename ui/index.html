@@ -19,6 +19,7 @@
       <button class="nav active" data-view="team">Kennel</button>
       <button class="nav" data-view="chat">Chat</button>
       <button class="nav" data-view="roundtable">Roundtable</button>
+      <button class="nav" data-view="live">Live</button>
       <button class="nav" data-view="missions">Missions</button>
       <button class="nav" data-view="agents">Agents</button>
       <button class="nav" data-view="knowledge">Knowledge</button>
@@ -98,6 +99,16 @@
           <div id="rtWorkFeed" class="rt-work-feed"></div>
         </div>
       </div>
+    </section>
+    <section class="view" id="view-live">
+      <h1>Live apps</h1>
+      <p class="sub">Apps the team has launched so you can watch them run. Each shows whether it's still running and its latest output. Refreshes automatically.</p>
+      <div class="row">
+        <button class="btn ghost" id="liveRefresh">Refresh now</button>
+        <label class="rt-rounds" title="Keep this list updating every couple of seconds"><input type="checkbox" id="liveAuto" checked /> Auto-refresh</label>
+        <span class="status-text" id="liveStatus"></span>
+      </div>
+      <div id="liveList" class="live-list"></div>
     </section>
     <section class="view" id="view-chat">
       <header class="topbar">

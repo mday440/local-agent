@@ -169,6 +169,27 @@ const TOOL_SCHEMAS = {
       required: ["command"],
     },
   },
+  launch_app: {
+    description:
+      "Launch an app, server or script LIVE so the user can watch it run, and keep it running (unlike run_shell, this does NOT wait for it to finish). Use this to actually start the finished program — a GUI opens its own window; a server/console app keeps running with its output captured. Give the command (e.g. \"python app.py\", \"dotnet run\", \"npm start\", or an .exe path) and an optional short name. After launching, call app_status to confirm it started without errors.",
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "What to run, e.g. \"python app.py\" or \"dotnet run\"" },
+        name: { type: "string", description: "Short label to monitor/stop it by, e.g. \"wallet\". Optional." },
+      },
+      required: ["command"],
+    },
+  },
+  app_status: {
+    description:
+      "Check on apps you launched with launch_app: whether each is still running or has exited, and its latest output/log. Call this right after launching to confirm it started cleanly, and again to monitor it. Give a name to check one app, or omit to see them all.",
+    parameters: { type: "object", properties: { name: { type: "string" } } },
+  },
+  stop_app: {
+    description: "Stop an app you launched with launch_app, by its name.",
+    parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+  },
   web_search: {
     description: "Search the web. Returns titles, URLs and snippets. Open promising results with fetch_url.",
     parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
@@ -374,8 +395,65 @@ document.querySelectorAll(".nav").forEach((btn) =>
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + btn.dataset.view));
     if (btn.dataset.view === "models") refreshModels();
     if (btn.dataset.view === "logs") refreshLogs();
+    if (btn.dataset.view === "live") refreshLive();
   })
 );
+
+// ---------- live apps monitor ----------
+let liveApps = [];
+async function refreshLive() {
+  try {
+    liveApps = await invoke("live_apps");
+  } catch { liveApps = []; }
+  renderLive();
+}
+function renderLive() {
+  const el = $("liveList");
+  if (!el) return;
+  const running = liveApps.filter((a) => a.running).length;
+  const st = $("liveStatus");
+  if (st) st.textContent = liveApps.length ? `${running} running, ${liveApps.length - running} stopped` : "";
+  // nav dot when something is running
+  const nav = document.querySelector('.nav[data-view="live"]');
+  if (nav) nav.classList.toggle("live-on", running > 0);
+  if (!liveApps.length) {
+    el.innerHTML = `<p class="hint">Nothing launched yet. When an agent starts an app for you to watch (launch_app), it shows up here with its live output.</p>`;
+    return;
+  }
+  el.innerHTML = liveApps
+    .map((a) => {
+      const state = a.running
+        ? `<span class="live-badge on">running</span>`
+        : a.exit === 0
+        ? `<span class="live-badge ok">exited cleanly</span>`
+        : `<span class="live-badge err">exited (code ${a.exit ?? "?"})</span>`;
+      const mins = a.secs >= 90 ? `${Math.round(a.secs / 60)}m` : `${a.secs}s`;
+      return `<div class="live-item">
+        <div class="live-head">
+          <span class="live-name">${escapeHtml(a.name)}</span> ${state}
+          <span class="muted">pid ${a.pid} · up ${mins}</span>
+          ${a.running ? `<button class="btn ghost small live-stop" data-app="${escapeHtml(a.name)}">Stop</button>` : ""}
+        </div>
+        <div class="live-cmd">$ ${escapeHtml(a.cmd || "")}</div>
+        <pre class="live-log">${escapeHtml((a.log || "(no output yet)").slice(-6000))}</pre>
+      </div>`;
+    })
+    .join("");
+  el.querySelectorAll(".live-stop").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await invoke("live_app_stop", { name: b.dataset.app }); } catch {}
+      refreshLive();
+    })
+  );
+}
+$("liveRefresh")?.addEventListener("click", refreshLive);
+// Poll while the Live view is open, or whenever anything is still running.
+setInterval(() => {
+  const liveOpen = $("view-live")?.classList.contains("active");
+  const auto = $("liveAuto")?.checked !== false;
+  if (auto && (liveOpen || liveApps.some((a) => a.running))) refreshLive();
+}, 2500);
 
 // ---------- helpers ----------
 const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : (b / 1e6).toFixed(0) + " MB");
@@ -1572,6 +1650,9 @@ async function runAgent(agentId, history, view, depth, task) {
   let verifyNudged = false;
   let delegateNudged = false;
   let fanoutNudged = false;
+  let fixRounds = 0;      // times we've sent it back to fix a failing run before it may finish
+  let lastRunOk = null;   // did the most recent run/build/test succeed? null = nothing run yet
+  let lastRunErr = "";    // short error line from the last failing run
   let lastText = "";
   try {
     for (let step = 1; step <= cfg.maxSteps; step++) {
@@ -1628,6 +1709,20 @@ async function runAgent(agentId, history, view, depth, task) {
           showText(view, "note", "Self-check: asked to verify its changes before finishing.");
           continue;
         }
+        // Self-check: the last thing it ran FAILED, but it's trying to report done. A script that
+        // errors is not finished — push it to fix the real cause and run it again (bounded rounds).
+        if (lastRunOk === false && ["code", "build", "qa"].includes(agentId) && settings.toolsOn && fixRounds < 3 && step < cfg.maxSteps) {
+          fixRounds++;
+          history.push({ role: "user", content:
+            `[Self-check] The last thing you ran failed: ${lastRunErr || "it exited with an error"}. The task is NOT finished until it runs cleanly (exit code 0). Find and fix the real cause, then run it AGAIN to confirm:\n` +
+            `- Missing module/tool ("No module named X", "'X' is not recognized")? Install it and retry: pip install <name> (add --user if denied), npm install, or winget install --id <id> -e.\n` +
+            `- Wrong path or missing file? Correct it (use full absolute paths for the target folder).\n` +
+            `- Code or syntax error? Open the file, fix it, save, and run it again.\n` +
+            `Do not report success until a run actually exits 0. If it genuinely cannot run on this PC, say exactly why and what's needed.` });
+          logEvent(agentId, "warn", "Self-check: last run failed — fix and re-run before finishing");
+          showText(view, "note", "Self-check: the last run failed — asking it to fix the cause and run again.");
+          continue;
+        }
         // Self-check: the Lead wrote out task assignments as text but never called the delegate tool,
         // so no agent actually got the work. Push it to use the tool.
         const wroteAPlan = /\b(agent|delegate|task\b|assign|firmware|backend|build)\b/i.test(lastText) && lastText.length > 200;
@@ -1656,6 +1751,13 @@ async function runAgent(agentId, history, view, depth, task) {
           continue;
         }
         rec.final = lastText;
+        if (lastRunOk === false && ["code", "build", "qa"].includes(agentId)) {
+          rec.outcome = "finished with errors";
+          setStatus(agentId, { state: "done", detail: "Finished with errors — last run failed", endedAt: Date.now() });
+          logEvent(agentId, "warn", `Finished but the last run was still failing: ${lastRunErr || "error"}`);
+          showText(view, "error", `${cfg.name} finished but its last run was still failing (${lastRunErr || "error"}). This goes back to the Lead to retry rather than counting as done.`);
+          return lastText;
+        }
         setStatus(agentId, { state: "done", detail: "Finished", endedAt: Date.now() });
         logEvent(agentId, "done", "Finished");
         return lastText;
@@ -1817,7 +1919,11 @@ async function runAgent(agentId, history, view, depth, task) {
               result = wrapUntrusted(mcp ? `the ${mcp.server} tool server` : name === "web_search" ? "a web search" : "a web page", result);
             }
             if (CHANGES.has(name) && !bad) unverified = true;
-            if (name === "run_shell") unverified = false;
+            if (name === "run_shell" || name === "launch_app") {
+              unverified = false;
+              lastRunOk = !bad;
+              if (bad) lastRunErr = errorLine(result);
+            }
             logEvent(agentId, bad ? "error" : "result", bad ? errorLine(result) : firstLine(result));
             if (window.workHook) try { window.workHook(agentId, name, args, result, bad); } catch {}
             if (bad) {

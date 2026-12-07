@@ -10,6 +10,85 @@ use tauri::AppHandle;
 
 const MAX_OUT: usize = 20_000;
 
+// ---------- live processes: launch an app so the user can watch it run, and monitor it ----------
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+struct LiveProc {
+    pid: u32,
+    log: PathBuf,
+    cmd: String,
+    started: std::time::SystemTime,
+    child: std::process::Child,
+    exit: Option<i32>,
+}
+
+fn live_procs() -> &'static Mutex<HashMap<String, LiveProc>> {
+    static L: OnceLock<Mutex<HashMap<String, LiveProc>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn tail_log(path: &Path, max_bytes: usize, max_lines: usize) -> String {
+    let data = std::fs::read_to_string(path).unwrap_or_default();
+    let data = if data.len() > max_bytes {
+        data[data.len() - max_bytes..].to_string()
+    } else {
+        data
+    };
+    let lines: Vec<&str> = data.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
+fn sanitize_id(s: &str) -> String {
+    s.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+/// Refreshes exit status for every live process and returns a snapshot for the UI monitor.
+pub fn live_snapshot() -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    if let Ok(mut m) = live_procs().lock() {
+        let ids: Vec<String> = m.keys().cloned().collect();
+        for id in ids {
+            let p = m.get_mut(&id).unwrap();
+            if p.exit.is_none() {
+                if let Ok(Some(st)) = p.child.try_wait() {
+                    p.exit = Some(st.code().unwrap_or(-1));
+                }
+            }
+            out.push(serde_json::json!({
+                "name": id,
+                "pid": p.pid,
+                "cmd": p.cmd,
+                "running": p.exit.is_none(),
+                "exit": p.exit,
+                "secs": p.started.elapsed().map(|d| d.as_secs()).unwrap_or(0),
+                "log": tail_log(&p.log, 6000, 60),
+            }));
+        }
+    }
+    out
+}
+
+/// Stops one live process (used by the UI monitor's Stop button).
+pub fn live_stop(name: &str) -> bool {
+    if let Ok(mut m) = live_procs().lock() {
+        if let Some(p) = m.get_mut(name) {
+            let pid = p.pid;
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
+            }
+            let _ = pid;
+            let _ = p.child.kill();
+            let _ = p.child.wait();
+            p.exit = Some(-1);
+            return true;
+        }
+    }
+    false
+}
+
 pub fn log_path(app: &AppHandle) -> PathBuf {
     crate::data_dir(app).join("tool-log.txt")
 }
@@ -792,6 +871,103 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool, extra: 
             let body = if is_html { strip_html(&body) } else { body };
             Ok(truncate(format!("HTTP {status}\n{body}"), MAX_OUT))
         }
+        "launch_app" => {
+            let command = arg(args, "command")?;
+            let id = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("app{}", live_procs().lock().map(|m| m.len() + 1).unwrap_or(1)));
+            let base = if !workspace.trim().is_empty() && Path::new(workspace).is_dir() {
+                PathBuf::from(workspace)
+            } else {
+                std::env::temp_dir()
+            };
+            let rundir = base.join(".shiba-run");
+            let _ = std::fs::create_dir_all(&rundir);
+            let logp = rundir.join(format!("{}.log", sanitize_id(&id)));
+            let file = std::fs::File::create(&logp).map_err(|e| format!("Couldn't create log file: {e}"))?;
+            let errf = file.try_clone().map_err(|e| e.to_string())?;
+            let mut cmd = if cfg!(windows) {
+                let mut c = std::process::Command::new("powershell");
+                c.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+                c
+            } else {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", command]);
+                c
+            };
+            if base.is_dir() {
+                cmd.current_dir(&base);
+            }
+            cmd.stdin(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::from(file));
+            cmd.stderr(std::process::Stdio::from(errf));
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let child = cmd.spawn().map_err(|e| format!("Couldn't launch: {e}"))?;
+            let pid = child.id();
+            if let Ok(mut m) = live_procs().lock() {
+                if let Some(mut old) = m.remove(&id) {
+                    let _ = old.child.kill();
+                }
+                m.insert(id.clone(), LiveProc { pid, log: logp.clone(), cmd: command.to_string(), started: std::time::SystemTime::now(), child, exit: None });
+            }
+            Ok(format!(
+                "Launched \"{id}\" (pid {pid}) — it's running now, so the user can watch it. Output is captured to a log. Call app_status (name \"{id}\") in a moment to confirm it started without errors, and stop_app to stop it. If it exits immediately with an error, read the output and fix it. Log: {}",
+                logp.display()
+            ))
+        }
+        "app_status" => {
+            let want = args.get("name").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
+            let snap = live_snapshot();
+            if snap.is_empty() {
+                return Ok("No apps have been launched yet. Use launch_app to start one so the user can watch it run.".into());
+            }
+            let mut out = String::new();
+            for p in &snap {
+                let id = p["name"].as_str().unwrap_or("");
+                if let Some(w) = want {
+                    if w != id {
+                        continue;
+                    }
+                }
+                let state = if p["running"].as_bool().unwrap_or(false) {
+                    "RUNNING".to_string()
+                } else {
+                    match p["exit"].as_i64() {
+                        Some(0) => "exited cleanly (0)".to_string(),
+                        Some(c) => format!("exited with error (code {c})"),
+                        None => "stopped".to_string(),
+                    }
+                };
+                let log = p["log"].as_str().unwrap_or("");
+                out.push_str(&format!(
+                    "\"{id}\" pid {} — {state}, up {}s\n$ {}\n--- latest output ---\n{}\n\n",
+                    p["pid"].as_u64().unwrap_or(0),
+                    p["secs"].as_u64().unwrap_or(0),
+                    p["cmd"].as_str().unwrap_or(""),
+                    if log.trim().is_empty() { "(no output yet)" } else { log },
+                ));
+            }
+            if out.is_empty() {
+                out = format!("No launched app named \"{}\".", want.unwrap_or(""));
+            }
+            Ok(truncate(out, MAX_OUT))
+        }
+        "stop_app" => {
+            let id = arg(args, "name")?;
+            if live_stop(id) {
+                Ok(format!("Stopped \"{id}\"."))
+            } else {
+                Ok(format!("No launched app named \"{id}\" (nothing to stop)."))
+            }
+        }
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -820,6 +996,18 @@ pub async fn run_tool(
     };
     log(&app, &name, &args, &result);
     Ok(result)
+}
+
+/// Live-apps monitor: snapshot of every app the agents launched (for the UI panel).
+#[tauri::command]
+pub fn live_apps() -> Vec<Value> {
+    live_snapshot()
+}
+
+/// Stops a live app from the UI monitor's Stop button.
+#[tauri::command]
+pub fn live_app_stop(name: String) -> bool {
+    live_stop(&name)
 }
 
 /// Records that the user denied a tool call.

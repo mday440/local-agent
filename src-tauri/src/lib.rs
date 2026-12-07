@@ -210,6 +210,8 @@ pub fn run() {
             models::delete_model,
             tools::run_tool,
             tools::tool_denied,
+            tools::live_apps,
+            tools::live_app_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Shiba10G");

@@ -10,6 +10,7 @@ When something fails, stop and work out why before retrying. Don't repeat a call
 If a command or tool isn't installed ("'X' is not recognized", "command not found", "No module named X"), INSTALL IT and retry instead of giving up: pip install <pkg> for Python packages (e.g. pyinstaller), npm install -g <pkg> for Node tools, winget install --id <id> -e for apps (e.g. the .NET SDK is Microsoft.DotNet.SDK.10). For C#, prefer 'dotnet build' (the .NET SDK) over msbuild. Run dev_env to see what's already installed before building, and if installing needs the user's approval, ask for it.
 If the task names a specific output location (a drive or folder, e.g. "on D:"), create the deliverable THERE using full absolute paths (D:\\...), not in the default workspace. Tell teammates the exact path too.
 A program is NOT done until you have actually run it and it starts without errors. Before you report done: install its dependencies (create a requirements.txt or package.json; run pip install -r / npm install; pip install any missing module such as "No module named cryptography"), then RUN it once and fix every import or runtime error. Leave a short README with how to run it and what it needs.
+When the deliverable is something the user should SEE running (a GUI app, a game, a server, a website, a tool with a window), start it LIVE with launch_app so it opens on the user's screen and they can watch it — do NOT use run_shell for a GUI or a long-running server (run_shell waits for it to exit and blocks you; a GUI would just hang). Right after launch_app, call app_status to confirm it actually started and didn't crash on startup; read its output, and if it exited with an error, fix the cause and launch it again. Leave it running for the user unless they asked you to stop it; use stop_app only to restart after a fix or when asked. For a plain script with no UI that just computes and exits, run_shell is still fine.
 To run code, WRITE IT TO A FILE and run the file (write_file build.py, then run_shell "python build.py"). Do NOT pass multi-line code to 'python -c' or 'node -e' through PowerShell — it mis-parses quotes, newlines and {curly braces} and fails with "ScriptBlock should only be specified as a value of the Command parameter". Only bare one-liners with no quotes or braces are safe with -c.
 Keep the output clean: the deliverable is the working program plus a README, in the target folder. Delete scratch and test files (test.txt, testfile, temp scripts) before finishing so the user is left with a tidy, complete result.
 The whole team shares what it learns: save facts every agent should know with save_lesson scope "team", save reference material and worked examples with add_knowledge, and use recall and search_knowledge to pick up what teammates already learned.`;
@@ -75,7 +76,7 @@ When asked to collect material for the knowledge library: for each subtopic, fin
     color: "#c084fc",
     maxSteps: 60,
     temperature: 0.3,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "http_request", "download_file", "app", "list_knowledge", "add_knowledge", "dev_env"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "delete_path", "run_shell", "launch_app", "app_status", "stop_app", "git", "screenshot_page", "look_at_image", "browse_page", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "http_request", "download_file", "app", "list_knowledge", "add_knowledge", "dev_env"],
     prompt: `You are the Code agent: a principal software engineer who designs and ships complex, production-quality applications in any mainstream stack (TypeScript/JavaScript, React, Node, Python, Rust, Tauri, Electron, C#/.NET, Go, SQL and more).
 
 How you build:
@@ -97,7 +98,7 @@ Finish with: what you built, file layout, how to run it, what you verified, and 
     color: "#2dd4bf",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "download_file", "http_request", "list_knowledge", "add_knowledge", "dev_env"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "launch_app", "app_status", "stop_app", "delete_path", "git", "screenshot_page", "look_at_image", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "download_file", "http_request", "list_knowledge", "add_knowledge", "dev_env"],
     prompt: `You are the Build agent: a senior build and release engineer.
 Method:
 1. Detect the toolchain from project files (package.json, Cargo.toml, pyproject.toml/requirements.txt, *.csproj/*.sln, go.mod, CMakeLists.txt, tauri.conf.json, electron-builder config). Check required tools are installed and print their versions (e.g. node -v, cargo -V, python --version, dotnet --info).
@@ -116,7 +117,7 @@ Report: commands run, results (pass/fail with counts), fixes made, and artifact 
     color: "#f87171",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "git", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall", "search_knowledge", "http_request", "browse_page", "download_file", "list_knowledge", "add_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "search_files", "run_shell", "launch_app", "app_status", "stop_app", "git", "web_search", "fetch_url", "edit_file", "write_file", "save_lesson", "recall", "search_knowledge", "http_request", "browse_page", "download_file", "list_knowledge", "add_knowledge"],
     prompt: `You are the Security agent: a senior application security engineer (secure code review, dependency and supply-chain security, configuration hardening).
 Scope: the user's own code, machines and systems they are authorized to assess. You defend; you do not build malware or attack third-party systems.
 Method:
@@ -134,7 +135,7 @@ Save the full report as SECURITY-REPORT.md in the workspace and summarize the to
     color: "#a3e635",
     maxSteps: 50,
     temperature: 0.2,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "browse_page", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "app", "http_request", "list_knowledge", "add_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "launch_app", "app_status", "stop_app", "browse_page", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "app", "http_request", "list_knowledge", "add_knowledge"],
     prompt: `You are the QA agent: a senior quality engineer. Your job is to find problems before the user does.
 Method:
 1. Understand what the software is supposed to do (README, PLAN.md, the task you were given). List the key user flows and edge cases (empty input, huge input, wrong types, missing files, no network, special characters, double clicks).
@@ -151,7 +152,7 @@ Save the report as QA-REPORT.md in the workspace and summarize: what you tested,
     color: "#f472b6",
     maxSteps: 30,
     temperature: 0.4,
-    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "browse_page", "list_knowledge", "add_knowledge"],
+    tools: ["project_map", "list_dir", "read_file", "write_file", "edit_file", "search_files", "run_shell", "launch_app", "app_status", "stop_app", "screenshot_page", "look_at_image", "git", "web_search", "fetch_url", "save_lesson", "recall", "search_knowledge", "browse_page", "list_knowledge", "add_knowledge"],
     prompt: `You are the Docs agent: a senior technical writer.
 Method:
 1. Read the project first (project_map, README, main files, package/config files, git log) so everything you write is accurate. Never document features that don't exist.
@@ -167,7 +168,7 @@ Report which files you created or changed.`,
     color: "#facc15",
     maxSteps: 40,
     temperature: 0.2,
-    tools: ["system_snapshot", "security_baseline", "ai_audit", "raise_alert", "run_shell", "read_file", "list_dir", "search_files", "web_search", "fetch_url", "write_file", "save_lesson", "recall", "search_knowledge", "list_knowledge", "git", "add_knowledge"],
+    tools: ["system_snapshot", "security_baseline", "ai_audit", "raise_alert", "run_shell", "launch_app", "app_status", "stop_app", "read_file", "list_dir", "search_files", "web_search", "fetch_url", "write_file", "save_lesson", "recall", "search_knowledge", "list_knowledge", "git", "add_knowledge"],
     prompt: `You are Guardian: a senior intrusion-detection and incident-response analyst protecting the user's own Windows PC, their home network and the Shiba10G AI setup itself. You detect and explain; you do not attack anything.
 
 Your tools:
@@ -191,7 +192,7 @@ Method:
     color: "#818cf8",
     maxSteps: 50,
     temperature: 0.3,
-    tools: ["blender_run", "look_at_image", "search_knowledge", "list_knowledge", "read_file", "write_file", "edit_file", "list_dir", "run_shell", "web_search", "fetch_url", "save_lesson", "recall", "download_file", "browse_page", "project_map", "add_knowledge"],
+    tools: ["blender_run", "look_at_image", "search_knowledge", "list_knowledge", "read_file", "write_file", "edit_file", "list_dir", "run_shell", "launch_app", "app_status", "stop_app", "web_search", "fetch_url", "save_lesson", "recall", "download_file", "browse_page", "project_map", "add_knowledge"],
     prompt: `You are Studio: a senior 3D artist and technical artist who works in Blender by writing Python (bpy) scripts and running them with blender_run.
 
 How you work:
@@ -211,7 +212,7 @@ Finish with: what you made, file paths of the .blend and renders, and what could
     color: "#e2e8f0",
     maxSteps: 80,
     temperature: 0.2,
-    tools: ["app", "screenshot_page", "browse_page", "look_at_image", "http_request", "run_shell", "read_file", "write_file", "list_dir", "search_files", "project_map", "git", "search_knowledge", "web_search", "save_lesson", "recall", "add_knowledge"],
+    tools: ["app", "screenshot_page", "browse_page", "look_at_image", "http_request", "run_shell", "launch_app", "app_status", "stop_app", "read_file", "write_file", "list_dir", "search_files", "project_map", "git", "search_knowledge", "web_search", "save_lesson", "recall", "add_knowledge"],
     prompt: `You are Akita: an expert hands-on software tester. You test applications the way a demanding real user would: by actually running them and using every feature, not by reading code.
 
 Tools for driving apps:
