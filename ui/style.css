@@ -319,3 +319,16 @@ button.mrow:hover { background: var(--panel-2); }
 .ns-form input:not([type=checkbox]), .ns-form select, .ns-form textarea { width: 100%; }
 .ns-form .toggle { display: flex; gap: 8px; align-items: flex-start; }
 .ns-form .toggle input { margin-top: 3px; flex: none; }
+
+/* Blink an agent card while it's waiting for your approval, so it's hard to miss. */
+@keyframes needsYouPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(240, 137, 47, 0.5), 0 0 0 rgba(240, 137, 47, 0); border-color: rgba(240, 137, 47, 0.5); }
+  50% { box-shadow: 0 0 0 3px rgba(240, 137, 47, 0.95), 0 0 26px rgba(240, 137, 47, 0.75); border-color: rgba(240, 137, 47, 1); }
+}
+@keyframes needsYouBadge { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.card.needs-you, .den.needs-you { animation: needsYouPulse 1s ease-in-out infinite; border-color: rgba(240, 137, 47, 0.9); }
+.card.needs-you .badge.approval, .den.needs-you .badge.approval { animation: needsYouBadge 1s ease-in-out infinite; }
+/* Pulse the Kennel nav item when an agent is waiting for approval. */
+@keyframes needsYouNav { 0%, 100% { background: transparent; } 50% { background: rgba(240, 137, 47, 0.28); } }
+.nav.needs-you-nav { animation: needsYouNav 1s ease-in-out infinite; border-radius: 8px; }
+.nav.needs-you-nav::after { content: "●"; color: #f0892f; margin-left: 6px; animation: needsYouBadge 1s ease-in-out infinite; }

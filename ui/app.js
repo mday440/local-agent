@@ -1312,6 +1312,7 @@ function renderTeam() {
     if (isBusy) busy++;
     card.classList.toggle("active", isBusy);
     card.classList.toggle("napping", !isBusy);
+    card.classList.toggle("needs-you", s.state === "approval");
     const pup = f("pup");
     const sleep = isBusy ? "0" : "1";
     if (pup.dataset.sleeping !== sleep) {
@@ -1363,6 +1364,9 @@ function renderTeam() {
     feed.scrollTop = feed.scrollHeight;
   }
   $("teamSummary").textContent = `${busy} working · ${AGENT_ORDER.length - busy} napping`;
+  // Pulse the Kennel nav item when any agent needs your OK, so it's visible from other tabs too.
+  const anyApproval = AGENT_ORDER.some((id) => status[id]?.state === "approval");
+  document.querySelector('.nav[data-view="team"]')?.classList.toggle("needs-you-nav", anyApproval);
 }
 setInterval(() => {
   if (AGENT_ORDER.some((id) => running.has(id))) scheduleTeamRender();
