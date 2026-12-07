@@ -489,11 +489,28 @@ function splitThinking(content) {
 function isLoopingText(s) {
   const tail = String(s || "").slice(-2200).toLowerCase();
   const parts = tail.split(/[.!?\n]+/).map((x) => x.trim()).filter((x) => x.length >= 15);
-  if (parts.length < 6) return false;
-  const counts = {};
-  for (const p of parts) {
-    counts[p] = (counts[p] || 0) + 1;
-    if (counts[p] >= 4) return true; // same ≥15-char sentence 4+ times in the recent tail
+  if (parts.length >= 6) {
+    const counts = {};
+    for (const p of parts) {
+      counts[p] = (counts[p] || 0) + 1;
+      if (counts[p] >= 4) return true; // same ≥15-char sentence 4+ times in the recent tail
+    }
+  }
+  return isRepeatingChars(s); // also catch delimiter-less token spirals ("abcabcabc…")
+}
+
+// Catches a runaway token/character loop: a short cycle (period ≤60) repeating through a long
+// run of the tail — e.g. "7vqj6g8w6qD7vqj6g8w6qD…" — which the sentence check above misses
+// because it has no spaces or punctuation to split on.
+function isRepeatingChars(s) {
+  const tail = String(s || "").slice(-600);
+  if (tail.length < 200) return false;
+  for (let p = 1; p <= 60; p++) {
+    let match = 0, n = 0;
+    for (let i = tail.length - 1; i - p >= 0 && n < 400; i--, n++) {
+      if (tail[i] === tail[i - p]) match++;
+    }
+    if (n >= 200 && match / n >= 0.92) return true;
   }
   return false;
 }
@@ -1683,7 +1700,8 @@ async function runAgent(agentId, history, view, depth, task) {
   let delegateNudged = false;
   let fanoutNudged = false;
   let fixRounds = 0;      // times we've sent it back to fix a failing run before it may finish
-  let loopBreaks = 0;     // times we've broken a degenerate thinking loop and redirected it to act
+  let loopBreaks = 0;     // times we've broken a degenerate loop and redirected it to act
+  let loopHardening = false; // after a loop, raise the repetition penalty so it can't re-enter one
   let lastRunOk = null;   // did the most recent run/build/test succeed? null = nothing run yet
   let lastRunErr = "";    // short error line from the last failing run
   let lastText = "";
@@ -1706,6 +1724,7 @@ async function runAgent(agentId, history, view, depth, task) {
       if (clientTools && allowedTools.length) sysContent += clientToolDoc(allowedTools);
       const messages = sanitizeMessages(fitContext([{ role: "system", content: sysContent }, ...history], cfg.ctx, 2500), clientTools);
       const body = { messages, temperature: cfg.temperature };
+      if (loopHardening) { body.repeat_penalty = 1.3; body.repeat_last_n = 256; } // break token spirals
       if (settings.toolsOn && !clientTools) body.tools = allowedTools;
       if (depth === 0 && step === 1 && lastRun[agentId]) lastRun[agentId].system = messages[0].content;
       const resp = await chatLive(cfg, body, view, agentId);
@@ -1722,6 +1741,7 @@ async function runAgent(agentId, history, view, depth, task) {
             || isLoopingText(`${msg.reasoning_content || ""} ${thinking} ${clean}`));
       if (loopedTurn && loopBreaks < 3 && settings.toolsOn && step < cfg.maxSteps) {
         loopBreaks++;
+        loopHardening = true;
         history.push({ role: "assistant", content: clean ? clean.slice(0, 300) : "(I caught myself analyzing in circles — I'll check instead of guessing.)" });
         history.push({ role: "user", content:
           "[Self-check] You were stuck analyzing the same point over and over without acting, so that attempt was cut off. STOP reasoning about it and get a real answer with a tool: run a command that checks the fact directly (e.g. inspect the installed package — run_shell with `python -c \"import <module>, inspect; print([n for n in dir(<module>)])\"`, or `pip show <package>`), read the actual file, or web_search the exact error message and read the top result. Keep your thinking short this time, then act on what you find." });
@@ -2369,12 +2389,15 @@ async function chatOnce(cfg, body, view, agentId) {
     if (looped) return;
     const o = text.lastIndexOf("<think>"), c = text.lastIndexOf("</think>");
     const openThink = o > c ? text.slice(o + 7) : "";
-    const probe = reasoningAcc + openThink;
-    if (probe.length < 1600 || probe.length - lastLoopCheck < 500) return;
-    lastLoopCheck = probe.length;
-    if (isLoopingText(probe)) {
+    const think = reasoningAcc + openThink;
+    const total = text.length + reasoningAcc.length;
+    if (total - lastLoopCheck < 400) return; // probe at most every ~400 new chars
+    lastLoopCheck = total;
+    // Trip on a repeated thinking sentence, OR a runaway token spiral in EITHER the thinking or
+    // the visible output stream (the output case is what the sentence check used to miss).
+    if ((think.length >= 1600 && isLoopingText(think)) || isRepeatingChars(text) || isRepeatingChars(reasoningAcc)) {
       looped = true;
-      setStatus(agentId, { detail: "Caught a thinking loop — stopping it…" });
+      setStatus(agentId, { detail: "Caught a repetition loop — stopping it…" });
       invoke("cancel_stream", { reqId }).catch(() => {});
     }
   };
