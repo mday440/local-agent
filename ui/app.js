@@ -667,6 +667,7 @@ function loadSettingsView() {
   $("workspace").value = settings.workspace;
   $("restrict").checked = settings.restrict;
   $("approval").value = settings.approval;
+  if ($("autoApprove")) $("autoApprove").checked = settings.approval === "none";
   $("toolsOn").checked = settings.toolsOn;
   $("autoCheckpoint").checked = settings.autoCheckpoint;
   $("webGuard").checked = settings.webGuard;
@@ -728,7 +729,13 @@ $("pickWorkspace").addEventListener("click", async () => {
   }
 });
 $("restrict").addEventListener("change", (e) => { settings.restrict = e.target.checked; saveSettings(); });
-$("approval").addEventListener("change", (e) => { settings.approval = e.target.value; saveSettings(); });
+$("approval").addEventListener("change", (e) => { settings.approval = e.target.value; saveSettings(); if ($("autoApprove")) $("autoApprove").checked = settings.approval === "none"; });
+$("autoApprove").addEventListener("change", (e) => {
+  // On = never ask; Off = ask before risky actions (the normal default).
+  settings.approval = e.target.checked ? "none" : "risky";
+  saveSettings();
+  if ($("approval")) $("approval").value = settings.approval;
+});
 $("toolsOn").addEventListener("change", (e) => { settings.toolsOn = e.target.checked; saveSettings(); });
 
 // ---------- agents view ----------

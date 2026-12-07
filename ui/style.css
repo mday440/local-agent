@@ -332,3 +332,6 @@ button.mrow:hover { background: var(--panel-2); }
 @keyframes needsYouNav { 0%, 100% { background: transparent; } 50% { background: rgba(240, 137, 47, 0.28); } }
 .nav.needs-you-nav { animation: needsYouNav 1s ease-in-out infinite; border-radius: 8px; }
 .nav.needs-you-nav::after { content: "●"; color: #f0892f; margin-left: 6px; animation: needsYouBadge 1s ease-in-out infinite; }
+/* Auto-approve toggle in the Kennel header */
+.kennel-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, #9aa4b2); white-space: nowrap; cursor: pointer; }
+.kennel-toggle input { margin: 0; }
