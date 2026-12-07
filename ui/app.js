@@ -1541,6 +1541,16 @@ async function runAgent(agentId, history, view, depth, task) {
   const root = view.root;
   const clientTools = clientToolsOn() && !cfg.endpoint;
   stopFlags[agentId] = false;
+  // Auto-load relevant knowledge for this task so agents APPLY what the team has learned without
+  // having to remember to search for it.
+  let autoKnowledge = "";
+  try {
+    const q = task || history.find((m) => m.role === "user")?.content || "";
+    if (q && typeof searchKnowledge === "function") {
+      const k = await searchKnowledge(q.slice(0, 400));
+      if (k && !/library is empty|Nothing in the library|No topic|closely\.$/i.test(k)) autoKnowledge = k.slice(0, 4000);
+    }
+  } catch {}
   const stopped = () => stopFlags[root] || stopFlags[agentId];
   if (!cfg.endpoint && !engineOk(cfg.engine)) await waitForEngine(cfg, agentId, task);
   running.add(agentId);
@@ -1578,6 +1588,7 @@ async function runAgent(agentId, history, view, depth, task) {
         ? toolsFor(cfg).filter((t) => (depth === 0 || t.function.name !== "delegate") && !(nightRun?.phase === "practice" && WEB_TOOLS.has(t.function.name)))
         : [];
       let sysContent = systemPrompt(cfg, lessons, extra);
+      if (autoKnowledge) sysContent += `\n\n## Relevant knowledge from your library — apply it\n${autoKnowledge}`;
       if (clientTools && allowedTools.length) sysContent += clientToolDoc(allowedTools);
       const messages = sanitizeMessages(fitContext([{ role: "system", content: sysContent }, ...history], cfg.ctx, 2500), clientTools);
       const body = { messages, temperature: cfg.temperature };
