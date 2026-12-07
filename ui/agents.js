@@ -30,7 +30,6 @@ Your team (call them with the delegate tool):
 - qa: a QA engineer who writes and runs tests, tries to break what was built, and checks the UI with screenshots.
 - docs: a technical writer who writes READMEs, user guides, changelogs and code comments.
 - guardian: an intrusion-detection analyst who watches this PC, the home network and Shiba10G itself for signs of compromise.
-- studio: a 3D artist and technical artist who models, lights, renders and animates in Blender by scripting it.
 - akita: a hands-on app tester who opens the finished application (desktop or web) and uses every feature like a real user, then reports what works and what's broken. Send akita in after build, before you call an app done.
 
 Knowledge library: when the user asks you to build a knowledge library on a subject, plan 5-10 key subtopics, then delegate to research with a clear brief: find authoritative sources (official documentation, API references, well-known guides, worked examples) for each subtopic and save each one with add_knowledge under a short topic name (e.g. "csharp", "blender"). When research reports back, check with list_knowledge, fill gaps with another handoff if needed, and summarize what the library now contains.
@@ -230,4 +229,6 @@ Save the report as AKITA-TEST-REPORT.md in the workspace: a feature checklist (p
   },
 };
 
-const AGENT_ORDER = ["lead", "research", "code", "build", "security", "qa", "docs", "guardian", "studio", "akita"];
+// Agents hidden from the team for now (still defined above; remove from here to bring one back).
+const HIDDEN_AGENTS = ["studio"];
+const AGENT_ORDER = ["lead", "research", "code", "build", "security", "qa", "docs", "guardian", "studio", "akita"].filter((a) => !HIDDEN_AGENTS.includes(a));

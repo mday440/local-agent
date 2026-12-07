@@ -18,6 +18,7 @@
     <nav>
       <button class="nav active" data-view="team">Kennel</button>
       <button class="nav" data-view="chat">Chat</button>
+      <button class="nav" data-view="roundtable">Roundtable</button>
       <button class="nav" data-view="missions">Missions</button>
       <button class="nav" data-view="agents">Agents</button>
       <button class="nav" data-view="knowledge">Knowledge</button>
@@ -70,6 +71,25 @@
     </section>
 
     <!-- CHAT -->
+    <section class="view" id="view-roundtable">
+      <h1>Roundtable</h1>
+      <p class="sub">Pick a subject and let the whole team talk it through together — the Lead opens, each agent weighs in, the Lead sums up.</p>
+      <div class="rt-setup">
+        <label>Subject / question / mission to discuss
+          <textarea id="rtSubject" rows="2" placeholder="e.g. How should we design the key storage for the wallet? Or: review our plan for the USB cold wallet."></textarea></label>
+        <div class="rt-row">
+          <div><div class="rt-label">Who joins</div><div id="rtAgents" class="rt-agents"></div></div>
+          <label class="rt-rounds">Rounds <select id="rtRounds"><option>1</option><option selected>2</option><option>3</option></select></label>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="rtStart">Start discussion</button>
+          <button class="btn ghost" id="rtStop" disabled>Stop</button>
+          <button class="btn ghost" id="rtSave" disabled title="Save the Lead's summary to the knowledge library">Save summary</button>
+          <span class="status-text" id="rtStatus"></span>
+        </div>
+      </div>
+      <div id="rtTranscript" class="rt-transcript"></div>
+    </section>
     <section class="view" id="view-chat">
       <header class="topbar">
         <div class="topbar-left">
@@ -433,6 +453,7 @@
   <script src="setup.js"></script>
   <script src="knowledge.js"></script>
   <script src="nightshift.js"></script>
+  <script src="roundtable.js"></script>
   <script src="boot.js"></script>
 </body>
 </html>

@@ -321,7 +321,7 @@ const TOOL_SCHEMAS = {
     parameters: {
       type: "object",
       properties: {
-        agent: { type: "string", enum: ["research", "code", "build", "security", "qa", "docs", "guardian", "studio", "akita"] },
+        agent: { type: "string", enum: AGENT_ORDER.filter((x) => x !== "lead") },
         task: { type: "string" },
       },
       required: ["agent", "task"],
@@ -1743,7 +1743,7 @@ async function runAgent(agentId, history, view, depth, task) {
         } else if (name === "delegate") {
           const target = AGENT_DEFS[args.agent] && args.agent !== "lead" ? args.agent : null;
           if (!target || !args.task) {
-            result = "ERROR: delegate needs agent (research, code, build, security, qa, docs, guardian, studio or akita) and task.";
+            result = `ERROR: delegate needs agent (${AGENT_ORDER.filter((x) => x !== "lead").join(", ")}) and task.`;
             showTool(view, name, args, result, false);
           } else if (running.has(target)) {
             result = `ERROR: the ${target} agent is busy with another task. Wait for it or choose another agent.`;
