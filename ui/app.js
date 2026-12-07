@@ -1564,7 +1564,7 @@ async function runAgent(agentId, history, view, depth, task) {
         : [];
       let sysContent = systemPrompt(cfg, lessons, extra);
       if (clientTools && allowedTools.length) sysContent += clientToolDoc(allowedTools);
-      const messages = fitContext([{ role: "system", content: sysContent }, ...history], cfg.ctx, 2500);
+      const messages = sanitizeMessages(fitContext([{ role: "system", content: sysContent }, ...history], cfg.ctx, 2500), clientTools);
       const body = { messages, temperature: cfg.temperature };
       if (settings.toolsOn && !clientTools) body.tools = allowedTools;
       if (depth === 0 && step === 1 && lastRun[agentId]) lastRun[agentId].system = messages[0].content;
@@ -1605,13 +1605,15 @@ async function runAgent(agentId, history, view, depth, task) {
         // Self-check: the Lead wrote out task assignments as text but never called the delegate tool,
         // so no agent actually got the work. Push it to use the tool.
         const wroteAPlan = /\b(agent|delegate|task\b|assign|firmware|backend|build)\b/i.test(lastText) && lastText.length > 200;
+        const buildMission = /\b(build|create|make|implement|develop|code|write|design|set up|setup|add|fix|generate|refactor)\b/i.test(String(rec.task || ""));
         if (agentId === "lead" && depth === 0 && settings.toolsOn && !delegateNudged
-            && (status.lead.trail || []).length === 0 && wroteAPlan && step < cfg.maxSteps) {
+            && (status.lead.trail || []).length === 0 && (wroteAPlan || buildMission) && step < cfg.maxSteps) {
           delegateNudged = true;
-          history.push({ role: "user", content:
-            "[Self-check] You described the work but didn't actually assign it — you wrote a plan in text instead of calling the delegate tool, so no agent has started. Now CALL the delegate tool for each agent that has a job: put several delegate calls in one reply (they run two at a time). Each call needs { agent, task } with the full task spelled out. Don't write the plan again as text; make the tool calls." });
-          logEvent("lead", "warn", "Self-check: wrote a plan but didn't delegate — asked it to assign the tasks");
-          showText(view, "note", "Self-check: the Lead wrote a plan without assigning it. Asking it to hand out the tasks.");
+          history.push({ role: "user", content: wroteAPlan
+            ? "[Self-check] You described the work but didn't actually assign it — you wrote a plan in text instead of calling the delegate tool, so no agent has started. Now CALL the delegate tool for each agent that has a job: put several delegate calls in one reply (they run two at a time). Each call needs { agent, task } with the full task spelled out. Don't write the plan again as text; make the tool calls."
+            : "[Self-check] You finished without assigning anyone, but this mission asks the team to build or create something. A target folder being empty or missing is WHERE YOU BUILD IT, not a reason to stop — create the files, don't just report what's there. Assign the team now with the delegate tool (several calls in one reply): Research (gather the requirements and design), Code (implement it), Build (compile/package), Security (review), QA (test), Docs (write it up) — each its own task." });
+          logEvent("lead", "warn", "Self-check: finished without delegating — asked it to assign the team");
+          showText(view, "note", "Self-check: the Lead didn't hand out any work. Asking it to assign the team.");
           continue;
         }
         // Self-check: a team mission that only pulled in one or two agents. The user wants almost
@@ -2074,6 +2076,33 @@ function applyClientToolCalls(resp) {
   if (!msg || msg.tool_calls?.length) return;
   const { calls, cleaned } = parseClientToolCalls(msg.content || "");
   if (calls.length) { msg.tool_calls = calls; msg.content = cleaned; }
+}
+// Guarantee a tool_call's arguments are a valid JSON string, repairing or emptying if not. A single
+// malformed tool_call saved in history was enough to make the engine 500 on the whole request.
+function validArgs(a) {
+  if (a && typeof a === "object") { try { return JSON.stringify(a); } catch { return "{}"; } }
+  const s = String(a ?? "{}");
+  try { JSON.parse(s); return s; } catch {}
+  const fixed = lenientJson(s);
+  return fixed ? JSON.stringify(fixed) : "{}";
+}
+// Clean the messages before they reach the engine so old/broken history can't crash the request.
+// In client-tool mode, fold any stored tool_calls / tool-role messages into plain text the no-jinja
+// template handles; in jinja mode, just make sure every tool_call has valid JSON arguments.
+function sanitizeMessages(msgs, clientTools) {
+  return msgs.map((m) => {
+    if (m.role === "assistant" && m.tool_calls?.length) {
+      if (clientTools) {
+        const text = (m.content ? m.content + "\n" : "") + m.tool_calls
+          .map((tc) => `<tool_call>\n{"name": "${tc.function?.name}", "arguments": ${validArgs(tc.function?.arguments)}}\n</tool_call>`)
+          .join("\n");
+        return { role: "assistant", content: text };
+      }
+      return { ...m, tool_calls: m.tool_calls.map((tc) => ({ ...tc, type: "function", function: { name: tc.function?.name, arguments: validArgs(tc.function?.arguments) } })) };
+    }
+    if (m.role === "tool" && clientTools) return { role: "user", content: `Result of ${m.name || "a tool"}:\n${m.content ?? ""}` };
+    return m;
+  });
 }
 function clientToolDoc(tools) {
   if (!tools?.length) return "";
