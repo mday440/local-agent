@@ -241,24 +241,36 @@ const SEED_PACKS = [
   { topic: "crypto-security", file: "seed/crypto-security-2-prevention.md", title: "Preventing crypto attacks: concrete defenses" },
   { topic: "reverse-engineering", file: "seed/reverse-engineering-1-method.md", title: "Reverse engineering for auditing and defense" },
   { topic: "reverse-engineering", file: "seed/reverse-engineering-2-crypto.md", title: "Reverse engineering applied to crypto (vetting/defense)" },
+  { topic: "wallet-recovery", file: "seed/wallet-recovery-1-triage.md", title: "Wallet recovery — triage & diagnostics (own wallet)" },
+  { topic: "wallet-recovery", file: "seed/wallet-recovery-2-discovery.md", title: "Wallet recovery — local file & clue discovery" },
+  { topic: "wallet-recovery", file: "seed/wallet-recovery-3-candidates.md", title: "Wallet recovery — password/passphrase modeling" },
+  { topic: "wallet-recovery", file: "seed/wallet-recovery-4-tools.md", title: "Wallet recovery — offline tool orchestration (BTCRecover)" },
+  { topic: "wallet-recovery", file: "seed/wallet-recovery-5-verify.md", title: "Wallet recovery — read-only address/balance verification" },
 ];
 async function seedKnowledgePacks(version) {
   if (settings.seededPacks === version) return;
   try {
-    const topics = [...new Set(SEED_PACKS.map((p) => p.topic))];
-    // Clear each topic's previous built-in docs, then re-add fresh (avoids duplicates on update).
-    for (const topic of topics) {
-      const old = await invoke("kb_read", { topic }).catch(() => []);
-      for (const d of old || []) if (d.name) await invoke("kb_delete", { topic, name: d.name }).catch(() => {});
+    // Non-destructive seeding: add a built-in doc only when the topic doesn't already have one
+    // with that title. We NEVER delete, so the user can freely edit, rename or add their own
+    // docs (Knowledge tab → open the topic folder) and updates won't wipe their changes.
+    const firstTime = !settings.seededPacks;
+    const byTopic = {};
+    for (const p of SEED_PACKS) (byTopic[p.topic] ||= []).push(p);
+    const titleOf = (content) => (String(content || "").split("\n")[0] || "").replace(/^#\s*/, "").trim().toLowerCase();
+    for (const topic of Object.keys(byTopic)) {
+      const existing = await invoke("kb_read", { topic }).catch(() => []);
+      const have = new Set((existing || []).map((d) => titleOf(d.content)));
+      for (const p of byTopic[topic]) {
+        if (have.has(p.title.toLowerCase())) continue; // already present (built-in or user-edited) — leave it alone
+        const text = await (await fetch(p.file)).text().catch(() => "");
+        if (!text || text.length < 100) continue;
+        await invoke("kb_add", { topic, title: p.title, content: text, source: "Shiba10G built-in knowledge" }).catch(() => {});
+      }
     }
-    for (const p of SEED_PACKS) {
-      const text = await (await fetch(p.file)).text().catch(() => "");
-      if (!text || text.length < 100) continue;
-      await invoke("kb_add", { topic: p.topic, title: p.title, content: text, source: "Shiba10G built-in knowledge" });
-    }
-    if (!settings.seededPacks) {
+    if (firstTime) {
       await addLessons("team", ['The knowledge library has a professional "crypto-wallet" topic: blockchain and crypto fundamentals, keys/BIP39/BIP44, signing standards (ECDSA/Schnorr/EdDSA, PSBT, EIP-712), the required Python packages, key security and auditing, and real hardware-wallet engineering. search_knowledge it before any crypto/wallet/security work. There is also a senior-level "cryptography" topic (primitives, threshold/MPC, ZK, side-channel and implementation attacks, secure engineering) — consult it for anything cryptographic.'], "setup").catch(() => {});
       await addLessons("team", ['Two more library topics: "crypto-security" (how crypto attacks work — drainers, approval/signature abuse, key-theft malware, contract exploits, supply-chain — and the concrete defenses against each; Security consults this to PREVENT attacks on the user\'s own wallets/funds/code) and "reverse-engineering" (static/dynamic analysis of binaries, EVM bytecode, dependencies and firmware, for AUDITING the user\'s own software and VETTING untrusted code before trusting it; Code and Security use it, in a sandbox, for defense only — never to attack others or extract anyone\'s keys). search_knowledge these before security-review, contract-vetting or malware-analysis work.'], "setup").catch(() => {});
+      await addLessons("team", ['Library topic "wallet-recovery" (Akita owns this): recovering the USER\'S OWN lost/forgotten wallet — seed triage (12/18/24 words, BIP-39 wordlist, BIP-32/44/49/84 paths, missing word vs scrambled vs passphrase vs encrypted file), finding their own wallet files/backups, modeling THEIR remembered password/passphrase fragments into bounded candidate lists, running offline tools (BTCRecover) air-gapped, and read-only address/balance verification (mempool.space). Strict scope: the user\'s own wallets only, from their own remembered fragments — never accessing anyone else\'s wallet and never blind/mass brute-forcing. Never put a seed or private key online; go offline before entering real secrets.'], "setup").catch(() => {});
     }
     settings.seededPacks = version;
     saveSettings();
