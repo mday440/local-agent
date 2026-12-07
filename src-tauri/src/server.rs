@@ -69,6 +69,43 @@ fn stop_inner(state: &ServerState, engine: &str) {
     }
 }
 
+/// Kill anything still LISTENING on this local port — e.g. an llama-server orphaned by a previous
+/// run of the app. Without this, a stale engine (old flags/model) keeps answering and a freshly
+/// started one can't bind the port, so settings changes never take effect.
+#[cfg(windows)]
+fn free_port(port: u16) {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(out) = std::process::Command::new("netstat")
+        .args(["-ano", "-p", "tcp"])
+        .creation_flags(NO_WINDOW)
+        .output()
+    else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let needle = format!(":{port}");
+    let mut pids = std::collections::HashSet::new();
+    for line in text.lines() {
+        if !line.contains("LISTENING") {
+            continue;
+        }
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        // columns: proto  local-address  foreign-address  state  pid
+        if cols.len() >= 5 && cols[1].ends_with(&needle) && cols[4] != "0" {
+            pids.insert(cols[4].to_string());
+        }
+    }
+    for pid in pids {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid, "/F"])
+            .creation_flags(NO_WINDOW)
+            .output();
+    }
+}
+#[cfg(not(windows))]
+fn free_port(_port: u16) {}
+
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<ServerState>();
     let names: Vec<String> = state.engines.lock().unwrap().keys().cloned().collect();
@@ -116,6 +153,10 @@ pub fn start_server(
         }
     }
     let port = engine_port(&engine);
+    // Clear any stale/orphaned listener on this port so our fresh engine (with current flags and
+    // model) actually takes over instead of the old one being reused.
+    free_port(port);
+    std::thread::sleep(std::time::Duration::from_millis(300));
     let slots = opts.slots.unwrap_or(1).clamp(1, 8);
     let embedding = opts.embedding.unwrap_or(engine == "embed");
 

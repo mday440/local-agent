@@ -507,7 +507,7 @@ function renderEngineCards() {
           ctx: c.ctx || 4096,
           gpuLayers: c.gpuLayers ?? 99,
           extraArgs: c.extraArgs || null,
-          opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed" },
+          opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed", jinja: !clientToolsOn() },
         });
         msg.textContent = "";
       } catch (e) {

@@ -214,17 +214,13 @@ $("setupRetry").addEventListener("click", () => {
 // Starts every engine marked autoStart whose model is installed (on each launch).
 async function autoStartEngines() {
   await pollEngine();
+  // Always (re)start our own engine, even if something is already answering on the port — that may
+  // be a stale llama-server orphaned by a previous version, with the wrong flags/model. start_server
+  // frees the port first, and startEngine() passes the current flags (incl. --jinja on/off).
   for (const [k, c] of Object.entries(settings.engines)) {
-    if (!c.autoStart || !c.model || engineState[k]?.running) continue;
+    if (!c.autoStart || !c.model) continue;
     try {
-      await invoke("start_server", {
-        engine: k,
-        modelPath: c.model,
-        ctx: c.ctx || 4096,
-        gpuLayers: c.gpuLayers ?? 99,
-        extraArgs: c.extraArgs || null,
-        opts: { slots: c.slots || 1, draft: c.draft || null, mmproj: c.mmproj || null, embedding: k === "embed" },
-      });
+      await startEngine(k);
     } catch (e) {
       console.warn(`auto-start ${k} failed`, e);
     }
