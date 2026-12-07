@@ -55,6 +55,8 @@ async function rtSpeak(agentId, subject, transcript, role, focus) {
       ? "You are the Lead closing the discussion: summarize everything the team covered, any disagreements, and a clear list of concrete decisions and next steps."
       : role === "moderate"
       ? "You are the Lead moderating. Decide the single most important aspect of the subject that has NOT yet been covered well (e.g. an angle, risk, component, edge case, or decision still open). If the subject has been thoroughly covered from every important angle, reply with EXACTLY the word DONE and nothing else. Otherwise reply with ONLY the next aspect to discuss, in a few words."
+      : role === "lessons"
+      ? "You are the Lead. From this whole discussion, write the most important, reusable takeaways the team should remember for future work on this subject — each as ONE short, specific line. No numbering, no preamble, no commentary: output only the lines (aim for 4-8)."
       : "Respond to and build on what teammates already said — add new points, raise concerns, or propose something concrete. Keep it to 2-4 sentences. Don't repeat points already made.") +
     (focus ? `\nThis round, focus specifically on this aspect: ${focus}.` : "") +
     "\nThis is a discussion only: do NOT use tools, write files, or call functions. Just talk.";
@@ -128,9 +130,11 @@ async function runRoundtable() {
       rtSummary = await rtSpeak("lead", S.subject, S.transcript, "summary");
       rtAdd("lead", rtSummary, "rt-summary");
       $("rtSave").disabled = false;
-      status.textContent = S.continuous
-        ? (S.covered ? "Discussion complete — the team covered every aspect." : "Reached the round limit — summarized. Resume to go deeper.")
-        : "Discussion complete.";
+      status.textContent = "Saving what the team learned…";
+      const learned = await rtRetain(S);
+      status.textContent =
+        (S.continuous ? (S.covered ? "Discussion complete — covered every aspect. " : "Reached the round limit. ") : "Discussion complete. ") +
+        `Saved to the knowledge library${learned ? ` and ${learned} team lesson${learned > 1 ? "s" : ""}` : ""} — the team will use this next time.`;
       clearRtState();
     } else {
       status.textContent = "Stopped — press Resume to pick up where you left off.";
@@ -146,6 +150,32 @@ async function runRoundtable() {
     $("rtStop").disabled = true;
     if ($("rtResume")) $("rtResume").disabled = !rtState;
   }
+}
+
+// After a discussion finishes, keep what was learned: save the summary to the knowledge library and
+// distil team lessons. Both are auto-pulled into agents' context on future tasks, so the roundtable
+// actually teaches the team instead of being throwaway talk.
+async function rtRetain(S) {
+  let saved = 0;
+  try {
+    await invoke("kb_add", {
+      topic: "roundtables",
+      title: `Roundtable: ${S.subject.slice(0, 80)}`,
+      content: `Subject: ${S.subject}\n\nSummary & decisions:\n${rtSummary}`,
+      source: "Team roundtable",
+    });
+    const raw = await rtSpeak("lead", S.subject, S.transcript, "lessons");
+    const lines = raw
+      .split("\n")
+      .map((l) => l.replace(/^[-*\d.\s]+/, "").trim())
+      .filter((l) => l.length > 8)
+      .slice(0, 8);
+    if (lines.length) { const added = await addLessons("team", lines, "roundtable"); saved = added.length; }
+    refreshKbTopics && refreshKbTopics().catch(() => {});
+  } catch (e) {
+    console.warn("roundtable retain failed", e);
+  }
+  return saved;
 }
 
 async function startRoundtable() {
