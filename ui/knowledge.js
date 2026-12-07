@@ -233,6 +233,10 @@ const SEED_PACKS = [
   { topic: "crypto-wallet", file: "seed/crypto-wallet-6-standards.md", title: "Cryptography and wallet standards" },
   { topic: "crypto-wallet", file: "seed/crypto-wallet-7-hardware-engineering.md", title: "Hardware wallet engineering" },
   { topic: "crypto-wallet", file: "seed/crypto-wallet-8-security-audit.md", title: "Wallet security, threat modeling and auditing" },
+  { topic: "cryptography", file: "seed/cryptography-1-primitives.md", title: "Advanced cryptographic primitives" },
+  { topic: "cryptography", file: "seed/cryptography-2-protocols.md", title: "Cryptographic protocols & key management" },
+  { topic: "cryptography", file: "seed/cryptography-3-attacks-defense.md", title: "Cryptanalysis & implementation attacks (defensive)" },
+  { topic: "cryptography", file: "seed/cryptography-4-engineering.md", title: "Secure cryptographic engineering" },
 ];
 async function seedKnowledgePacks(version) {
   if (settings.seededPacks === version) return;
@@ -249,7 +253,7 @@ async function seedKnowledgePacks(version) {
       await invoke("kb_add", { topic: p.topic, title: p.title, content: text, source: "Shiba10G built-in knowledge" });
     }
     if (!settings.seededPacks) {
-      await addLessons("team", ['The knowledge library has a professional "crypto-wallet" topic: blockchain and crypto fundamentals, keys/BIP39/BIP44, signing standards (ECDSA/Schnorr/EdDSA, PSBT, EIP-712), the required Python packages, key security and auditing, and real hardware-wallet engineering. search_knowledge it before any crypto/wallet/security work.'], "setup").catch(() => {});
+      await addLessons("team", ['The knowledge library has a professional "crypto-wallet" topic: blockchain and crypto fundamentals, keys/BIP39/BIP44, signing standards (ECDSA/Schnorr/EdDSA, PSBT, EIP-712), the required Python packages, key security and auditing, and real hardware-wallet engineering. search_knowledge it before any crypto/wallet/security work. There is also a senior-level "cryptography" topic (primitives, threshold/MPC, ZK, side-channel and implementation attacks, secure engineering) — consult it for anything cryptographic.'], "setup").catch(() => {});
     }
     settings.seededPacks = version;
     saveSettings();
