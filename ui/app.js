@@ -875,13 +875,21 @@ function renderAgentsView() {
     <h3>Team memory <span class="hint inline">— shared knowledge every agent sees</span></h3>
     <p class="hint">Agents add to this with save_lesson (scope "team"). Good for facts about your PC, your projects and how you like things done.</p>
     <textarea rows="6" data-f="lessons" placeholder="Nothing yet."></textarea>
-    <div class="row"><button class="btn small" data-a="save">Save</button><button class="btn ghost small" data-a="open">Open folder</button><span class="status-text" data-f="msg"></span></div>`;
+    <div class="row"><button class="btn small" data-a="save">Save</button><button class="btn ghost small" data-a="cleanup" title="Merge duplicates, drop vague/one-off lessons, keep the useful ones">Clean up</button><button class="btn ghost small" data-a="open">Open folder</button><span class="status-text" data-f="msg"></span></div>`;
   loadLessons("team").then((t) => (team.querySelector('[data-f="lessons"]').value = t));
   team.querySelector('[data-a="save"]').onclick = async () => {
     const t = team.querySelector('[data-f="lessons"]').value;
     await invoke("agent_write", { agent: "team", name: "lessons.md", content: t });
     lessonCounts.team = countLessons(t);
     team.querySelector('[data-f="msg"]').textContent = "Saved.";
+  };
+  team.querySelector('[data-a="cleanup"]').onclick = async () => {
+    team.querySelector('[data-f="msg"]').textContent = "Cleaning up…";
+    try {
+      await consolidateLessons("team");
+      team.querySelector('[data-f="lessons"]').value = await loadLessons("team");
+      team.querySelector('[data-f="msg"]').textContent = "Cleaned up.";
+    } catch (e) { team.querySelector('[data-f="msg"]').textContent = "Couldn't clean up: " + e; }
   };
   team.querySelector('[data-a="open"]').onclick = async () => invoke("open_folder", { path: await invoke("agent_dir", { agent: "team" }) });
   box.appendChild(team);
@@ -922,6 +930,7 @@ function renderAgentsView() {
         </label>
         <div class="row">
           <button class="btn small" data-act="saveLessons">Save lessons</button>
+          <button class="btn ghost small" data-act="cleanup" title="Merge duplicates, drop vague/one-off lessons, keep the useful ones">Clean up</button>
           <button class="btn ghost small" data-act="openDir">Open agent folder</button>
           <button class="btn ghost small danger" data-act="forget">Forget all lessons</button>
           <span class="status-text" data-f="lmsg"></span>
@@ -950,6 +959,17 @@ function renderAgentsView() {
       lf("lcount").textContent = `(${lessonCounts[id]})`;
       lf("lmsg").textContent = "Saved.";
       scheduleTeamRender();
+    };
+    card.querySelector('[data-act="cleanup"]').onclick = async () => {
+      lf("lmsg").textContent = "Cleaning up…";
+      try {
+        await consolidateLessons(id);
+        const t = await loadLessons(id);
+        lf("lessons").value = t;
+        lf("lcount").textContent = `(${countLessons(t)})`;
+        lf("lmsg").textContent = "Cleaned up.";
+        scheduleTeamRender();
+      } catch (e) { lf("lmsg").textContent = "Couldn't clean up: " + e; }
     };
     card.querySelector('[data-act="openDir"]').onclick = async () =>
       invoke("open_folder", { path: await invoke("agent_dir", { agent: id }) });
@@ -1107,13 +1127,45 @@ async function loadLessons(id) {
   }
 }
 const normLesson = (s) => s.toLowerCase().replace(/^- (\[[^\]]*\]\s*)?/, "").replace(/[^a-z0-9 ]/g, "").trim();
+// Looser near-duplicate check tuned for short lesson lines.
+function similarLesson(a, b) {
+  const wa = normLesson(a).split(" ").filter((w) => w.length > 2);
+  const wb = normLesson(b).split(" ").filter((w) => w.length > 2);
+  if (wa.length < 4 || wb.length < 4) return normLesson(a) === normLesson(b);
+  const sa = new Set(wa), sb = new Set(wb);
+  let inter = 0; for (const w of sa) if (sb.has(w)) inter++;
+  return inter / (sa.size + sb.size - inter) >= 0.7;
+}
+// Quality gate for agent-saved lessons: reject vague platitudes and content-free advice so the
+// list stays useful. Never applied to the user's own feedback or seeded packs.
+function lowQualityLesson(l) {
+  const s = l.toLowerCase().trim();
+  if (s.replace(/[^a-z0-9]/g, "").length < 15) return true;
+  const vague = [
+    /^(always|remember to|make sure to|be careful|don't forget|try to|ensure you)\b/,
+    /\b(test your code|write clean code|handle errors|follow best practices|keep it simple|stay organized|double.?check|be thorough|plan ahead|pay attention|take your time|communicate clearly)\b/,
+    /split .*(request|task|problem|api).* into .*(smaller|chunk|piece)/,
+    /break .*(task|problem|request|api).* (down |up )?into .*(step|part|chunk|piece)/,
+  ];
+  if (vague.some((r) => r.test(s))) return true;
+  // Needs at least one concrete anchor (a command, path, filename, package, symbol, error, number).
+  const concrete = /(`|\.py|\.js|\.rs|\.exe|\.dll|\.html|\.json|\\|\/|pip |npm |winget|cargo |dotnet |git |http|error|exception|\d|--|::|[A-Z][a-zA-Z0-9_]{2,})/;
+  return !concrete.test(l);
+}
 async function addLessons(id, lessons, tag) {
   const existing = await loadLessons(id);
   const seen = new Set(existing.split("\n").map(normLesson));
+  const existingLines = existing.split("\n").map((l) => l.trim()).filter(Boolean);
+  const gate = tag !== "user feedback" && tag !== "setup"; // don't gate the user's feedback or seeded packs
   const day = new Date().toISOString().slice(0, 10);
-  const fresh = lessons
-    .map((l) => l.replace(/^[-*\d.\s]+/, "").trim())
-    .filter((l) => l.length > 8 && !seen.has(normLesson(l)));
+  const fresh = [];
+  for (const raw of lessons.map((l) => l.replace(/^[-*\d.\s]+/, "").trim())) {
+    if (raw.length <= 8 || seen.has(normLesson(raw))) continue;
+    if (gate && lowQualityLesson(raw)) { logEvent(id, "note", "Skipped a low-value lesson: " + raw.slice(0, 60)); continue; }
+    if (existingLines.some((e) => similarLesson(e, raw))) continue;
+    if (fresh.some((f) => similarLesson(f, raw))) continue;
+    fresh.push(raw);
+  }
   if (!fresh.length) return [];
   const lines = fresh.map((l) => `- [${day}${tag ? ", " + tag : ""}] ${l}`).join("\n") + "\n";
   await invoke("agent_append", { agent: id, name: "lessons.md", content: lines });
