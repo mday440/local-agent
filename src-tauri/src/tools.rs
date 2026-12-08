@@ -70,6 +70,27 @@ pub fn live_snapshot() -> Vec<serde_json::Value> {
     out
 }
 
+/// GET with retry + exponential backoff on rate-limit (429/430) and 5xx — for idempotent reads
+/// like fetching a page or an explorer. Not used for requests that may have side effects.
+async fn get_with_backoff(client: &reqwest::Client, url: &str, tries: u32) -> Result<reqwest::Response, String> {
+    let mut last = String::new();
+    for i in 0..tries {
+        match client.get(url).send().await {
+            Ok(r) => {
+                let s = r.status().as_u16();
+                if (s == 429 || s == 430 || s >= 500) && i + 1 < tries {
+                    last = format!("HTTP {s}");
+                } else {
+                    return Ok(r);
+                }
+            }
+            Err(e) => last = e.to_string(),
+        }
+        tokio::time::sleep(Duration::from_millis((800u64 << i) + (i as u64) * 150)).await; // ~0.8s,1.6s,3.2s
+    }
+    Err(format!("request failed after {tries} tries ({last})"))
+}
+
 /// Stops one live process (used by the UI monitor's Stop button).
 pub fn live_stop(name: &str) -> bool {
     if let Ok(mut m) = live_procs().lock() {
@@ -859,7 +880,7 @@ async fn exec(name: &str, args: &Value, workspace: &str, restrict: bool, extra: 
                 .timeout(Duration::from_secs(30))
                 .build()
                 .map_err(|e| e.to_string())?;
-            let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+            let resp = get_with_backoff(&client, url, 3).await?;
             let status = resp.status();
             let is_html = resp
                 .headers()

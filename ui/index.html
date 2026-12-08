@@ -21,6 +21,7 @@
       <button class="nav" data-view="chat">Chat</button>
       <button class="nav" data-view="roundtable">Roundtable</button>
       <button class="nav" data-view="live">Live</button>
+      <button class="nav" data-view="trace">Trace</button>
       <button class="nav" data-view="missions">Missions</button>
       <button class="nav" data-view="agents">Agents</button>
       <button class="nav" data-view="knowledge">Knowledge</button>
@@ -100,6 +101,17 @@
           <div id="rtWorkFeed" class="rt-work-feed"></div>
         </div>
       </div>
+    </section>
+    <section class="view" id="view-trace">
+      <h1>Trace</h1>
+      <p class="sub">Every agent's steps for this session, merged in time order — the whole mission flow on one screen, so you can see hand-offs, loops and where things went wrong. Refreshes automatically.</p>
+      <div class="row">
+        <button class="btn ghost" id="traceRefresh">Refresh now</button>
+        <label class="rt-rounds"><input type="checkbox" id="traceAuto" checked /> Auto-refresh</label>
+        <label class="rt-rounds"><input type="checkbox" id="traceToolsOnly" /> Tools &amp; handoffs only</label>
+        <span class="status-text" id="traceStatus"></span>
+      </div>
+      <div id="traceList" class="trace-list"></div>
     </section>
     <section class="view" id="view-live">
       <h1>Live apps</h1>
@@ -353,6 +365,8 @@
           <label class="toggle"><input type="checkbox" id="streaming" checked /> Show replies as they're written (live typing)</label>
           <label class="toggle"><input type="checkbox" id="verifyMissions" checked /> After a mission, have a fresh agent verify the result against what you asked</label>
           <label class="toggle"><input type="checkbox" id="planApprove" /> Show the Lead's plan and wait for my OK before the team starts a mission</label>
+          <label>Your node / RPC URL (optional — agents prefer it over external explorers)
+            <input type="text" id="nodeUrl" placeholder="http://127.0.0.1:8332 or your Electrum/RPC endpoint" /></label>
           <label>Agents working at once
             <select id="agentsAtOnce"><option value="1">1 (one after another)</option><option value="2">2 (recommended)</option><option value="3">3</option></select></label>
           <p class="hint">When the Lead hands out several tasks, this many run together and the rest wait their turn. More than one needs Team mode on the Models tab.</p>

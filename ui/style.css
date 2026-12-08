@@ -433,3 +433,16 @@ button.mrow:hover { background: var(--panel-2); }
 .badge { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; border-radius: 5px; padding: 3px 8px; }
 .card { border-radius: 8px; }
 .pill#teamSummary { color: var(--muted); }
+
+/* ---------- run trace ---------- */
+.trace-list { margin-top: 12px; border: 1px solid var(--line, #2b2821); border-radius: 10px; max-height: 70vh; overflow: auto; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+.trace-row { display: grid; grid-template-columns: 78px 90px 60px 1fr; gap: 10px; padding: 5px 12px; border-bottom: 1px solid rgba(255,255,255,.04); align-items: baseline; }
+.trace-row:last-child { border-bottom: 0; }
+.trace-t { color: #6b7280; }
+.trace-ag { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trace-k { color: #8a909b; text-transform: uppercase; font-size: 10px; letter-spacing: .05em; }
+.trace-x { color: #c7d2e0; white-space: pre-wrap; word-break: break-word; }
+.trace-error .trace-x, .trace-error .trace-k { color: #e74c3c; }
+.trace-done .trace-k { color: #2ecc71; }
+.trace-warn .trace-k { color: #f0892f; }
+.trace-tool .trace-k { color: #60a5fa; }

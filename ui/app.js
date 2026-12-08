@@ -55,6 +55,7 @@ const settings = Object.assign(
     webGuard: true,
     verifyMissions: true, // after a mission, a fresh agent checks the result against the mission
     planApprove: false, // pause for your OK on the Lead's plan before the team starts
+    nodeUrl: "", // optional local/own node or RPC base — preferred over external explorers/APIs
     streaming: true,
     agents: {}, // per-agent overrides: { prompt, engine, url, apiKey, model, temperature, maxSteps, ctx, learn }
     engines: {},
@@ -398,8 +399,49 @@ document.querySelectorAll(".nav").forEach((btn) =>
     if (btn.dataset.view === "models") refreshModels();
     if (btn.dataset.view === "logs") refreshLogs();
     if (btn.dataset.view === "live") refreshLive();
+    if (btn.dataset.view === "trace") renderTrace();
   })
 );
+
+// ---------- run trace: all agents' events merged in time order ----------
+const TRACE_KEYS = ["tool", "result", "done", "warn", "error", "note", "say"];
+function renderTrace() {
+  const el = $("traceList");
+  if (!el) return;
+  const toolsOnly = $("traceToolsOnly")?.checked;
+  const rows = [];
+  for (const id of AGENT_ORDER) {
+    const st = status[id];
+    if (!st || !st.events) continue;
+    for (const ev of st.events) {
+      if (toolsOnly && !["tool", "result", "done", "error"].includes(ev.kind)) continue;
+      rows.push({ id, ...ev });
+    }
+  }
+  rows.sort((a, b) => a.t - b.t);
+  const stx = $("traceStatus");
+  if (stx) stx.textContent = rows.length ? `${rows.length} steps` : "";
+  if (!rows.length) {
+    el.innerHTML = `<p class="hint">No activity yet. Start a mission and the team's steps show up here as they happen.</p>`;
+    return;
+  }
+  const time = (t) => new Date(t).toLocaleTimeString();
+  el.innerHTML = rows.slice(-400).map((r) => {
+    const c = AGENT_DEFS[r.id]?.color || "#8a909b";
+    return `<div class="trace-row trace-${r.kind}">
+      <span class="trace-t">${time(r.t)}</span>
+      <span class="trace-ag" style="color:${c}">${escapeHtml(AGENT_DEFS[r.id]?.name || r.id)}</span>
+      <span class="trace-k">${escapeHtml(r.kind)}</span>
+      <span class="trace-x">${escapeHtml(r.text)}</span>
+    </div>`;
+  }).join("");
+  el.scrollTop = el.scrollHeight;
+}
+$("traceRefresh")?.addEventListener("click", renderTrace);
+$("traceToolsOnly")?.addEventListener("change", renderTrace);
+setInterval(() => {
+  if ($("view-trace")?.classList.contains("active") && $("traceAuto")?.checked !== false) renderTrace();
+}, 2000);
 
 // ---------- live apps monitor ----------
 let liveApps = [];
@@ -802,6 +844,7 @@ function loadSettingsView() {
   $("webGuard").checked = settings.webGuard;
   $("verifyMissions").checked = settings.verifyMissions;
   $("planApprove").checked = settings.planApprove;
+  $("nodeUrl").value = settings.nodeUrl || "";
   $("streaming").checked = settings.streaming;
   $("appControlAny").checked = !!settings.appControlAny;
   $("agentsAtOnce").value = String(settings.agentsAtOnce || 2);
@@ -837,6 +880,7 @@ $("autoCheckpoint").addEventListener("change", (e) => { settings.autoCheckpoint 
 $("webGuard").addEventListener("change", (e) => { settings.webGuard = e.target.checked; saveSettings(); });
 $("verifyMissions").addEventListener("change", (e) => { settings.verifyMissions = e.target.checked; saveSettings(); });
 $("planApprove").addEventListener("change", (e) => { settings.planApprove = e.target.checked; saveSettings(); });
+$("nodeUrl").addEventListener("change", (e) => { settings.nodeUrl = e.target.value.trim(); saveSettings(); });
 $("streaming").addEventListener("change", (e) => { settings.streaming = e.target.checked; saveSettings(); });
 $("agentsAtOnce").addEventListener("change", (e) => { settings.agentsAtOnce = Number(e.target.value) || 2; saveSettings(); });
 $("clientTools").addEventListener("change", async (e) => {
@@ -1833,6 +1877,9 @@ async function runAgent(agentId, history, view, depth, task) {
       if (currentMission && currentMission.text) {
         sysContent += `\n\n## THE MISSION (from the user — ground truth for the whole team)\n` +
           `Follow this exactly. Honor every constraint in it, use its exact values (addresses, paths, filenames, names) VERBATIM, don't drift from it, and don't reopen a decision it already settles:\n"""\n${currentMission.text.slice(0, 1800)}\n"""`;
+      }
+      if (settings.nodeUrl && settings.nodeUrl.trim()) {
+        sysContent += `\n\n## Local node / data source\nThe user runs their own node/RPC at ${settings.nodeUrl.trim()}. Prefer it for blockchain or data queries over any external explorer or third-party API, and don't use a keyed API when this can answer.`;
       }
       if (autoKnowledge) sysContent += `\n\n## Relevant knowledge from your library — apply it\n${autoKnowledge}`;
       if (clientTools && allowedTools.length) sysContent += clientToolDoc(allowedTools);
