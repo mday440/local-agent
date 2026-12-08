@@ -4,6 +4,7 @@
 
 let rtRunning = false;
 let rtStop = false;
+let rtInterjects = []; // messages the user drops in mid-discussion; applied with priority next turn
 let rtSummary = "";
 let rtState = null; // { subject, picks, rounds, continuous, transcript:[{id,text}], round, focus, opened, covered }
 let rtLessons = ""; // Team memory (shared rules) injected into every roundtable turn, loaded per run
@@ -38,9 +39,12 @@ function rtAdd(agentId, text, kind) {
     t.scrollTop = t.scrollHeight;
     return el;
   }
-  const color = agentId ? AGENT_DEFS[agentId].color : "#9aa4b2";
-  const name = agentId ? AGENT_DEFS[agentId].name : "System";
-  el.innerHTML = `<div class="rt-pup">${agentId ? shibaSvg(agentId, false, 40) : ""}</div><div class="rt-body"><div class="who" style="color:${color}">${escapeHtml(name)}</div><div class="rt-text">${renderMarkdown(text)}</div></div>`;
+  const def = agentId ? AGENT_DEFS[agentId] : null;
+  const isUser = agentId === "you";
+  const color = def ? def.color : isUser ? "#f0892f" : "#9aa4b2";
+  const name = def ? def.name : isUser ? "You" : "System";
+  const avatar = def ? shibaSvg(agentId, false, 40) : "";
+  el.innerHTML = `<div class="rt-pup">${avatar}</div><div class="rt-body"><div class="who" style="color:${color}">${escapeHtml(name)}</div><div class="rt-text">${renderMarkdown(text)}</div></div>`;
   t.appendChild(el);
   t.scrollTop = t.scrollHeight;
   return el;
@@ -117,12 +121,13 @@ function rtWorkRender(agentId, name, args, result, bad) {
 
 // In work mode, an agent actually DOES its part using its full toolset (runAgent), then reports back
 // into the discussion. Its step-by-step runs on its own Kennel card; the roundtable shows the report.
-async function rtWorkTurn(id, S) {
+async function rtWorkTurn(id, S, focusOverride) {
+  const focus = focusOverride !== undefined ? focusOverride : S.focus;
   const convo = S.transcript.map((m) => `${AGENT_DEFS[m.id] ? AGENT_DEFS[m.id].name : "User"}: ${m.text}`).join("\n\n").slice(-6000);
   const task =
-    `Team roundtable — subject: ${S.subject}.${S.focus ? ` Current focus: ${S.focus}.` : ""}\n\n` +
+    `Team roundtable — subject: ${S.subject}.${focus ? ` Current focus: ${focus}.` : ""}\n\n` +
     `Discussion so far:\n${convo || "(you're first)"}\n\n` +
-    `Your job now, ${AGENT_DEFS[id].name}: propose your contribution AND actually do your part of the work using your tools — create/edit/run files in the workspace, test, etc. Build toward the subject${S.focus ? " and the current focus" : ""}. When finished, give a short report: what you did, what you found, and what you suggest next for the team.`;
+    `Your job now, ${AGENT_DEFS[id].name}: propose your contribution AND actually do your part of the work using your tools — create/edit/run files in the workspace, test, etc. Build toward the subject${focus ? " and the current focus" : ""}. When finished, give a short report: what you did, what you found, and what you suggest next for the team.`;
   const view = { root: id, container: document.createElement("div") }; // off-screen; details go to the agent's card/logs
   try {
     const report = await runAgent(id, [{ role: "user", content: task }], view, 0, `Roundtable: ${S.subject.slice(0, 60)}`);
@@ -138,9 +143,11 @@ async function runRoundtable() {
   if (rtRunning || !rtState) return;
   rtRunning = true;
   rtStop = false;
+  rtInterjects = [];
   rtSummary = "";
   $("rtStart").disabled = true;
   $("rtStop").disabled = false;
+  if ($("rtSayRow")) $("rtSayRow").classList.remove("hidden");
   $("rtSave").disabled = true;
   if ($("rtResume")) $("rtResume").disabled = true;
   const S = rtState;
@@ -174,7 +181,15 @@ async function runRoundtable() {
         if (rtStop) break;
         if (!AGENT_DEFS[id]) continue;
         status.textContent = `${AGENT_DEFS[id].name} is ${S.work ? "working" : "thinking"}…`;
-        let t = S.work ? await rtWorkTurn(id, S) : await rtSpeak(id, S.subject, S.transcript, "turn", S.focus);
+        // Apply anything the user typed in mid-discussion, with priority, on this next turn.
+        let turnFocus = S.focus;
+        if (rtInterjects.length) {
+          const msgs = rtInterjects.splice(0);
+          turnFocus = (S.focus ? S.focus + " — " : "") +
+            "PRIORITY — the user just interjected: " + msgs.map((m) => `"${m}"`).join(" ") +
+            ". Treat it as a correction/instruction that overrides the current direction: fix what they flagged, adjust course, and acknowledge it before anything else.";
+        }
+        let t = S.work ? await rtWorkTurn(id, S, turnFocus) : await rtSpeak(id, S.subject, S.transcript, "turn", turnFocus);
         if (rtStop) break;
         // Anti-repeat: if this just echoes a recent turn, ask once for something genuinely new;
         // if it still repeats (or passes), post a short note instead of the duplicate.
@@ -229,7 +244,22 @@ async function runRoundtable() {
     $("rtStart").disabled = false;
     $("rtStop").disabled = true;
     if ($("rtResume")) $("rtResume").disabled = !rtState;
+    if ($("rtSayRow")) $("rtSayRow").classList.add("hidden");
   }
+}
+
+// Let the user drop a message into a running discussion without stopping it. It's shown in the
+// transcript immediately and applied with priority on the next agent's turn.
+function rtSay(text) {
+  text = String(text || "").trim();
+  if (!text) return;
+  if (!rtRunning || !rtState) return;
+  rtState.transcript.push({ id: "you", text });
+  rtAdd("you", text, "rt-you");
+  rtInterjects.push(text);
+  saveRtState();
+  const st = $("rtStatus");
+  if (st) st.textContent = "Got your message — the team will pick it up on the next turn.";
 }
 
 // After a discussion finishes, keep what was learned: save the summary to the knowledge library and
@@ -300,6 +330,15 @@ function restoreRoundtable() {
 
 $("rtStart").addEventListener("click", startRoundtable);
 $("rtResume").addEventListener("click", resumeRoundtable);
+const rtSendInterject = () => {
+  const inp = $("rtSay");
+  if (!inp) return;
+  rtSay(inp.value);
+  inp.value = "";
+  inp.focus();
+};
+$("rtSaySend")?.addEventListener("click", rtSendInterject);
+$("rtSay")?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); rtSendInterject(); } });
 $("rtStop").addEventListener("click", () => {
   if (rtRunning) {
     rtStop = true;

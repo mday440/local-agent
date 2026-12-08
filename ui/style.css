@@ -446,3 +446,9 @@ button.mrow:hover { background: var(--panel-2); }
 .trace-done .trace-k { color: #2ecc71; }
 .trace-warn .trace-k { color: #f0892f; }
 .trace-tool .trace-k { color: #60a5fa; }
+
+/* ---------- roundtable interject ---------- */
+.rt-say-row { display: flex; gap: 8px; margin-top: 8px; }
+.rt-say-row input { flex: 1; }
+.rt-msg.rt-you { background: rgba(240,137,47,.07); border-left: 2px solid var(--accent, #f0892f); border-radius: 8px; }
+.rt-msg.rt-you .who { font-weight: 700; }

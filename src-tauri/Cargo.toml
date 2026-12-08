@@ -1,6 +1,6 @@
 [package]
 name = "local-agent"
-version = "0.32.0"
+version = "0.33.0"
 description = "Local AI agent that runs its own model on your GPU"
 authors = ["mday440"]
 edition = "2021"
