@@ -1841,6 +1841,12 @@ async function runAgent(agentId, history, view, depth, task) {
       }
       const delegates = allDelegates.slice(0, MAX_HANDOFFS);
       if (delegates.length > 1) {
+        // Agents in one batch run in parallel and can't see each other, so tell each what its
+        // peers are doing and to stay in its lane — otherwise they duplicate each other's work.
+        const batch = delegates.map((tc) => {
+          try { const a = JSON.parse(tc.function.arguments || "{}"); return a.agent && a.task ? { name: AGENT_DEFS[a.agent]?.name || a.agent, task: a.task } : null; }
+          catch { return null; }
+        }).filter(Boolean);
         const jobs = [];
         const claimed = new Set();
         for (const tc of delegates) {
@@ -1852,8 +1858,12 @@ async function runAgent(agentId, history, view, depth, task) {
           status[agentId].trail.push(target);
           logEvent(agentId, "tool", `→ ${AGENT_DEFS[target].name}: ${args.task}`);
           const sub = showDelegation(view, target, args.task);
+          const peers = batch.filter((b) => b.name !== AGENT_DEFS[target].name);
+          const content = (peers.length
+            ? `You're working at the same time as other agents, so you can't see their work. Do ONLY your own task below and stay strictly in your lane — do NOT research, build, or test what a teammate is already handling, or you'll duplicate their work. Teammates working in parallel right now:\n${peers.map((p) => `- ${p.name}: ${p.task}`).join("\n")}\n\nYOUR task only:\n${args.task}`
+            : args.task);
           jobs.push(() =>
-            runAgent(target, [{ role: "user", content: args.task }], sub, depth + 1, args.task)
+            runAgent(target, [{ role: "user", content }], sub, depth + 1, args.task)
               .then((r) => (pre[tc.id] = `${AGENT_DEFS[target].name} agent report:\n${r || "(no report)"}`))
               .catch((e) => (pre[tc.id] = `ERROR from ${target} agent: ${e}`))
               .finally(() => (pre[tc.id] += failedHandoffNote(target)))
