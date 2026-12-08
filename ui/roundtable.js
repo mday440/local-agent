@@ -174,8 +174,21 @@ async function runRoundtable() {
         if (rtStop) break;
         if (!AGENT_DEFS[id]) continue;
         status.textContent = `${AGENT_DEFS[id].name} is ${S.work ? "working" : "thinking"}…`;
-        const t = S.work ? await rtWorkTurn(id, S) : await rtSpeak(id, S.subject, S.transcript, "turn", S.focus);
+        let t = S.work ? await rtWorkTurn(id, S) : await rtSpeak(id, S.subject, S.transcript, "turn", S.focus);
         if (rtStop) break;
+        // Anti-repeat: if this just echoes a recent turn, ask once for something genuinely new;
+        // if it still repeats (or passes), post a short note instead of the duplicate.
+        if (!S.work) {
+          const recent = S.transcript.slice(-5).filter((m) => m.id && m.id !== id);
+          if (recent.some((m) => nearDuplicate(t, m.text))) {
+            const t2 = await rtSpeak(id, S.subject, S.transcript, "turn",
+              (S.focus ? S.focus + " — " : "") + "A teammate ALREADY made the point you were about to make. Do NOT repeat or reword it. Add only a genuinely new, different point; if you have nothing new, reply with exactly: PASS");
+            if (!rtStop && t2) t = t2;
+          }
+          if (/^\s*pass\b/i.test(t.trim()) || recent.some((m) => nearDuplicate(t, m.text))) {
+            t = `(${AGENT_DEFS[id].name} had nothing new to add.)`;
+          }
+        }
         S.transcript.push({ id, text: t });
         rtAdd(id, t);
         saveRtState();

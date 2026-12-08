@@ -499,6 +499,24 @@ function isLoopingText(s) {
   return isRepeatingChars(s); // also catch delimiter-less token spirals ("abcabcabc…")
 }
 
+// Near-duplicate detection: is one agent's text essentially a copy of another's (or of its own
+// instructions)? Used to stop agents echoing each other verbatim. Word-set overlap (Jaccard) on
+// 20+ word texts; ignores <think>/<tool_call> noise and short agreements.
+function normDup(s) {
+  return String(s || "")
+    .replace(/<think>[\s\S]*?<\/think>/g, "")
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "")
+    .toLowerCase().replace(/\s+/g, " ").trim();
+}
+function nearDuplicate(a, b) {
+  const wa = normDup(a).split(" ").filter((w) => w.length > 2);
+  const wb = normDup(b).split(" ").filter((w) => w.length > 2);
+  if (wa.length < 20 || wb.length < 20) return false;
+  const sa = new Set(wa), sb = new Set(wb);
+  let inter = 0; for (const w of sa) if (sb.has(w)) inter++;
+  return inter / (sa.size + sb.size - inter) >= 0.72; // mostly the same words → an echo
+}
+
 // Catches a runaway token/character loop: a short cycle (period ≤60) repeating through a long
 // run of the tail — e.g. "7vqj6g8w6qD7vqj6g8w6qD…" — which the sentence check above misses
 // because it has no spaces or punctuation to split on.
@@ -1702,6 +1720,7 @@ async function runAgent(agentId, history, view, depth, task) {
   let fixRounds = 0;      // times we've sent it back to fix a failing run before it may finish
   let loopBreaks = 0;     // times we've broken a degenerate loop and redirected it to act
   let loopHardening = false; // after a loop, raise the repetition penalty so it can't re-enter one
+  let echoNudged = false; // caught it echoing its instructions/another agent instead of working
   let lastRunOk = null;   // did the most recent run/build/test succeed? null = nothing run yet
   let lastRunErr = "";    // short error line from the last failing run
   let lastText = "";
@@ -1748,6 +1767,18 @@ async function runAgent(agentId, history, view, depth, task) {
         saveHistories();
         logEvent(agentId, "warn", "Broke a thinking loop — redirected it to check with a tool");
         showText(view, "note", "Self-check: broke a thinking loop — asked it to verify the fact with a tool instead of over-thinking.");
+        continue;
+      }
+
+      // Self-check: it echoed its own instructions (or a teammate's message pasted into the task)
+      // instead of doing its own work. Push it to produce original output.
+      if (!msg.tool_calls?.length && task && nearDuplicate(clean, task)
+          && !echoNudged && settings.toolsOn && step < cfg.maxSteps) {
+        echoNudged = true;
+        history.push({ role: "user", content:
+          "[Self-check] Your reply mostly repeats the task/instructions (or another agent's message) back instead of doing the work. Do YOUR part now with your tools and report only your own findings and results — don't restate the assignment or copy a teammate's text. If your part is already fully done, give a brief original summary of what YOU did and what you found." });
+        logEvent(agentId, "warn", "Caught it echoing its instructions — asked for original work");
+        showText(view, "note", "Self-check: it was echoing its instructions — asked it to do its own work instead.");
         continue;
       }
 
