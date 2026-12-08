@@ -251,6 +251,12 @@ const SEED_PACKS = [
   { topic: "debugging", file: "seed/debugging-1-method.md", title: "Debugging method — check, don't guess" },
   { topic: "desktop-apps", file: "seed/desktop-apps-1-building.md", title: "Building desktop apps (Tauri & Electron)" },
   { topic: "arc-tuning", file: "seed/arc-tuning-1-llamacpp.md", title: "Intel Arc + llama.cpp (Vulkan) tuning" },
+  { topic: "python", file: "seed/python-1-expert.md", title: "Expert Python — language mastery" },
+  { topic: "python", file: "seed/python-2-ecosystem.md", title: "Expert Python — environments, packaging, testing, shipping" },
+  { topic: "csharp", file: "seed/csharp-1-expert.md", title: "Expert C# — language mastery" },
+  { topic: "csharp", file: "seed/csharp-2-dotnet.md", title: "Expert C# — the .NET toolchain & building on Windows" },
+  { topic: "network-security", file: "seed/network-security-1-expert.md", title: "Expert network security (defensive & authorized testing)" },
+  { topic: "reverse-engineering", file: "seed/reverse-engineering-3-expert.md", title: "Expert reverse engineering (deep dive)" },
 ];
 async function seedKnowledgePacks(version) {
   if (settings.seededPacks === version) return;
@@ -277,6 +283,7 @@ async function seedKnowledgePacks(version) {
       await addLessons("team", ['Two more library topics: "crypto-security" (how crypto attacks work — drainers, approval/signature abuse, key-theft malware, contract exploits, supply-chain — and the concrete defenses against each; Security consults this to PREVENT attacks on the user\'s own wallets/funds/code) and "reverse-engineering" (static/dynamic analysis of binaries, EVM bytecode, dependencies and firmware, for AUDITING the user\'s own software and VETTING untrusted code before trusting it; Code and Security use it, in a sandbox, for defense only — never to attack others or extract anyone\'s keys). search_knowledge these before security-review, contract-vetting or malware-analysis work.'], "setup").catch(() => {});
       await addLessons("team", ['Library topic "wallet-recovery" (Akita owns this): recovering the USER\'S OWN lost/forgotten wallet — seed triage (12/18/24 words, BIP-39 wordlist, BIP-32/44/49/84 paths, missing word vs scrambled vs passphrase vs encrypted file), finding their own wallet files/backups, modeling THEIR remembered password/passphrase fragments into bounded candidate lists, running offline tools (BTCRecover) air-gapped, and read-only address/balance verification (mempool.space). Strict scope: the user\'s own wallets only, from their own remembered fragments — never accessing anyone else\'s wallet and never blind/mass brute-forcing. Never put a seed or private key online; go offline before entering real secrets.'], "setup").catch(() => {});
       await addLessons("team", ['Workflow library topics: "windows-build" (install/verify the toolchain on this PC and fix common Windows build errors), "house-style" (how we build here: keyless/offline-first, no external APIs, Smart App Control stays on, Arc B570 target, finish clean), "debugging" (check the fact with a tool instead of guessing; do not loop), "desktop-apps" (Tauri/Electron building), "arc-tuning" (fit model+context in 10GB VRAM). search_knowledge the relevant one before building, debugging, or configuring a model.'], "setup").catch(() => {});
+      await addLessons("team", ['Expert language/skill topics: "python" (Code and Build: idioms, data model, performance, concurrency/GIL, typing, venvs, pytest, PyInstaller, crypto/data libs), "csharp" (Build: modern C#/.NET, async, and building/publishing with dotnet on Windows), "network-security" (Akita: defensive and AUTHORIZED-only assessment of the user\'s own systems — recon, OWASP, hardening, detection), and the deeper "reverse-engineering" expert doc (Akita: PE/ELF, Ghidra/Frida, packers, sandboxed malware analysis — own/authorized targets only). search_knowledge the relevant topic before writing code, building, or doing security/RE work.'], "setup").catch(() => {});
     }
     settings.seededPacks = version;
     saveSettings();
