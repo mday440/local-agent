@@ -53,6 +53,8 @@ const settings = Object.assign(
     currentAgent: "lead",
     autoCheckpoint: true,
     webGuard: true,
+    verifyMissions: true, // after a mission, a fresh agent checks the result against the mission
+    planApprove: false, // pause for your OK on the Lead's plan before the team starts
     streaming: true,
     agents: {}, // per-agent overrides: { prompt, engine, url, apiKey, model, temperature, maxSteps, ctx, learn }
     engines: {},
@@ -798,6 +800,8 @@ function loadSettingsView() {
   $("toolsOn").checked = settings.toolsOn;
   $("autoCheckpoint").checked = settings.autoCheckpoint;
   $("webGuard").checked = settings.webGuard;
+  $("verifyMissions").checked = settings.verifyMissions;
+  $("planApprove").checked = settings.planApprove;
   $("streaming").checked = settings.streaming;
   $("appControlAny").checked = !!settings.appControlAny;
   $("agentsAtOnce").value = String(settings.agentsAtOnce || 2);
@@ -831,6 +835,8 @@ $("addFolder").addEventListener("click", async () => {
 });
 $("autoCheckpoint").addEventListener("change", (e) => { settings.autoCheckpoint = e.target.checked; saveSettings(); });
 $("webGuard").addEventListener("change", (e) => { settings.webGuard = e.target.checked; saveSettings(); });
+$("verifyMissions").addEventListener("change", (e) => { settings.verifyMissions = e.target.checked; saveSettings(); });
+$("planApprove").addEventListener("change", (e) => { settings.planApprove = e.target.checked; saveSettings(); });
 $("streaming").addEventListener("change", (e) => { settings.streaming = e.target.checked; saveSettings(); });
 $("agentsAtOnce").addEventListener("change", (e) => { settings.agentsAtOnce = Number(e.target.value) || 2; saveSettings(); });
 $("clientTools").addEventListener("change", async (e) => {
@@ -1700,6 +1706,37 @@ function nightAutoOk(name, args, folder) {
 }
 const lastRecord = {};
 const lastRun = {}; // top-level run info for training data: { startIdx, system }
+let currentMission = null; // { text, when, agent } — the user's mission, injected as team ground truth
+
+// Ask the Lead for a short plan (used by the plan-approve gate).
+async function proposePlan(agentId, text) {
+  const cfg = agentCfg(agentId);
+  try {
+    const resp = await engineChat(cfg, null, () => invoke("chat", {
+      endpoint: cfg.endpoint, port: cfg.port,
+      body: {
+        temperature: 0.2,
+        messages: [
+          { role: "system", content: "You are the team lead. Draft a SHORT plan for the mission: which agents you'll assign, what each does, in what order, and the key constraints/values to respect. Max 6 lines. No preamble, no tool calls." },
+          { role: "user", content: `Mission:\n${text}` },
+        ],
+      },
+    }));
+    return splitThinking(resp.choices?.[0]?.message?.content || "").clean || "(no plan produced)";
+  } catch (e) { return "(couldn't draft a plan: " + e + ")"; }
+}
+
+// Independent verification: a fresh agent (QA) checks the finished mission against the user's
+// ground truth, using tools to actually confirm rather than take the team's word for it.
+async function verifyMission(view, mission, result) {
+  const task =
+    `INDEPENDENT VERIFICATION. You did NOT do this work — check it with fresh, skeptical eyes.\n\n` +
+    `THE MISSION (what the user asked for):\n${mission}\n\n` +
+    `WHAT THE TEAM REPORTED:\n${(result || "(no summary)").slice(0, 2000)}\n\n` +
+    `Verify against the mission using your tools — don't take the report's word for it: do the deliverables actually exist and run? Are ALL the user's constraints met? Are the exact values the user gave (addresses, paths, filenames, names) used verbatim? Report two short lists — CONFIRMED and GAPS. If everything checks out, say so plainly; otherwise list exactly what's wrong so it can be fixed.`;
+  const sub = showDelegation(view, "qa", "Verifying the result against the mission");
+  await runAgent("qa", [{ role: "user", content: task }], sub, 1, "verify the mission result");
+}
 let lastTps = 0;
 const histories = store.get("histories", {});
 const historyOf = (id) => (histories[id] ||= []);
@@ -1791,6 +1828,12 @@ async function runAgent(agentId, history, view, depth, task) {
         ? toolsFor(cfg).filter((t) => (depth === 0 || t.function.name !== "delegate") && !(nightRun?.phase === "practice" && WEB_TOOLS.has(t.function.name)))
         : [];
       let sysContent = systemPrompt(cfg, lessons, extra);
+      // Mission brief as ground truth: the user's original mission, re-stated to EVERY agent on
+      // EVERY step so constraints and exact values can't drift or get trimmed out of context.
+      if (currentMission && currentMission.text) {
+        sysContent += `\n\n## THE MISSION (from the user — ground truth for the whole team)\n` +
+          `Follow this exactly. Honor every constraint in it, use its exact values (addresses, paths, filenames, names) VERBATIM, don't drift from it, and don't reopen a decision it already settles:\n"""\n${currentMission.text.slice(0, 1800)}\n"""`;
+      }
       if (autoKnowledge) sysContent += `\n\n## Relevant knowledge from your library — apply it\n${autoKnowledge}`;
       if (clientTools && allowedTools.length) sysContent += clientToolDoc(allowedTools);
       const messages = sanitizeMessages(fitContext([{ role: "system", content: sysContent }, ...history], cfg.ctx, 2500), clientTools);
@@ -2581,7 +2624,29 @@ $("undoMission").addEventListener("click", async () => {
 async function startRun(id, text) {
   if (running.has(id)) return;
   missionStart(id, text);
+  // Capture the mission as ground truth for the whole team (injected into every agent each step).
+  currentMission = { text, when: Date.now(), agent: id };
   lastRun[id] = { startIdx: historyOf(id).length, system: "" };
+  const history = historyOf(id);
+  history.push({ role: "user", content: text });
+  saveHistories();
+  stopFlags[id] = false;
+  const view = { root: id, container: $("messages") };
+  showText(view, "user", text);
+  updateChatButtons();
+  // Plan-approve: let the Lead propose a plan and wait for your OK before the team starts.
+  if (settings.planApprove && id === "lead") {
+    setStatus(id, { state: "thinking", task: text, detail: "Drafting a plan for your approval…" });
+    const plan = await proposePlan(id, text);
+    showText(view, "note", "Proposed plan:\n" + plan);
+    const ok = await askConfirm("Start the team on this plan?", AGENT_DEFS[id].name, plan + "\n\n(You can edit your mission and resend instead.)");
+    if (!ok) {
+      setStatus(id, { state: "stopped", detail: "Plan not approved", endedAt: Date.now() });
+      showText(view, "note", "Held — plan not approved. Edit the mission and send again.");
+      updateChatButtons();
+      return;
+    }
+  }
   if (settings.autoCheckpoint && settings.workspace) {
     setStatus(id, { state: "thinking", task: text, detail: "Saving an undo point first…" });
     try {
@@ -2591,16 +2656,13 @@ async function startRun(id, text) {
       logEvent(id, "warn", `Couldn't save an undo point: ${e}`);
     }
   }
-  const history = historyOf(id);
-  history.push({ role: "user", content: text });
-  saveHistories();
-  stopFlags[id] = false;
-  const view = { root: id, container: $("messages") };
-  showText(view, "user", text);
-  updateChatButtons();
   try {
-    await runAgent(id, history, view, 0, text);
+    const result = await runAgent(id, history, view, 0, text);
     showFeedback(view, id);
+    // Fresh-eyes verification: a separate agent checks the result against the mission.
+    if (settings.verifyMissions && settings.toolsOn && id === "lead" && !stopFlags[id]) {
+      await verifyMission(view, text, result).catch((e) => showText(view, "warn", "Verification couldn't run: " + e));
+    }
   } catch (e) {
     showText(view, "error", String(e));
     if (!running.has(id) && BUSY_STATES.includes(status[id].state)) {
