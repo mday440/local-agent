@@ -257,6 +257,11 @@ const SEED_PACKS = [
   { topic: "csharp", file: "seed/csharp-2-dotnet.md", title: "Expert C# — the .NET toolchain & building on Windows" },
   { topic: "network-security", file: "seed/network-security-1-expert.md", title: "Expert network security (defensive & authorized testing)" },
   { topic: "reverse-engineering", file: "seed/reverse-engineering-3-expert.md", title: "Expert reverse engineering (deep dive)" },
+  { topic: "digital-design", file: "seed/digital-design-1.md", title: "Digital design — 2D graphics & visual design" },
+  { topic: "cad", file: "seed/cad-1.md", title: "CAD — AutoCAD, FreeCAD & parametric design" },
+  { topic: "3d-modeling", file: "seed/3d-modeling-1.md", title: "Expert 3D modeling (Blender)" },
+  { topic: "3d-animation", file: "seed/3d-animation-1.md", title: "Expert 3D animation (Blender)" },
+  { topic: "design-tooling", file: "seed/design-tooling-1.md", title: "Building design & 3D tools (for Build, to support Studio)" },
 ];
 async function seedKnowledgePacks(version) {
   if (settings.seededPacks === version) return;
@@ -284,6 +289,7 @@ async function seedKnowledgePacks(version) {
       await addLessons("team", ['Library topic "wallet-recovery" (Akita owns this): recovering the USER\'S OWN lost/forgotten wallet — seed triage (12/18/24 words, BIP-39 wordlist, BIP-32/44/49/84 paths, missing word vs scrambled vs passphrase vs encrypted file), finding their own wallet files/backups, modeling THEIR remembered password/passphrase fragments into bounded candidate lists, running offline tools (BTCRecover) air-gapped, and read-only address/balance verification (mempool.space). Strict scope: the user\'s own wallets only, from their own remembered fragments — never accessing anyone else\'s wallet and never blind/mass brute-forcing. Never put a seed or private key online; go offline before entering real secrets.'], "setup").catch(() => {});
       await addLessons("team", ['Workflow library topics: "windows-build" (install/verify the toolchain on this PC and fix common Windows build errors), "house-style" (how we build here: keyless/offline-first, no external APIs, Smart App Control stays on, Arc B570 target, finish clean), "debugging" (check the fact with a tool instead of guessing; do not loop), "desktop-apps" (Tauri/Electron building), "arc-tuning" (fit model+context in 10GB VRAM). search_knowledge the relevant one before building, debugging, or configuring a model.'], "setup").catch(() => {});
       await addLessons("team", ['Expert language/skill topics: "python" (Code and Build: idioms, data model, performance, concurrency/GIL, typing, venvs, pytest, PyInstaller, crypto/data libs), "csharp" (Build: modern C#/.NET, async, and building/publishing with dotnet on Windows), "network-security" (Akita: defensive and AUTHORIZED-only assessment of the user\'s own systems — recon, OWASP, hardening, detection), and the deeper "reverse-engineering" expert doc (Akita: PE/ELF, Ghidra/Frida, packers, sandboxed malware analysis — own/authorized targets only). search_knowledge the relevant topic before writing code, building, or doing security/RE work.'], "setup").catch(() => {});
+      await addLessons("team", ['Design topics (Studio): "digital-design" (2D/vector/raster — Inkscape, GIMP, ImageMagick, SVG), "3d-modeling" and "3d-animation" (Blender via bpy), and "cad" (FreeCAD/AutoCAD, parametric, DWG/DXF/STEP/STL). Studio drives these tools (installing via winget) and hands custom tool/app building to Build, which has the "design-tooling" topic. Route all design work to Studio.'], "setup").catch(() => {});
     }
     settings.seededPacks = version;
     saveSettings();
