@@ -80,14 +80,26 @@ function rebuildMcpToolMap() {
 const mcpToolDefs = () => Object.values(mcpToolMap).map((m) => m.def);
 const mcpToolInfo = (name) => mcpToolMap[name] || null;
 
+// Replaces placeholder paths (e.g. the literal C:\Users\YOU\... from an old preset) with the
+// real home folder, so a server saved before the path was filled in still works.
+function fixPlaceholders(s) {
+  const home = (window.APP_HOME || "").replace(/[\\/]+$/, "");
+  let out = String(s || "");
+  if (home) {
+    out = out.replace(/[A-Za-z]:\\Users\\YOU\b/gi, home).replace(/\/Users\/YOU\b/gi, home);
+    out = out.replace(/%USERPROFILE%/gi, home).replace(/\$HOME\b/g, home);
+  }
+  return out;
+}
+
 async function startMcp(srv) {
   mcpLive[srv.name] = { state: "starting", tools: [] };
   renderToolsView();
   try {
     const tools = await invoke("mcp_start", {
       name: srv.name,
-      command: srv.command,
-      args: splitArgs(srv.args),
+      command: fixPlaceholders(srv.command),
+      args: splitArgs(fixPlaceholders(srv.args)),
       env: parseEnv(srv.env),
       cwd: settings.workspace || null,
     });

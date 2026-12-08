@@ -84,6 +84,7 @@ fn app_info(app: AppHandle) -> serde_json::Value {
         "whisperFound": whisper,
         "llamaVersion": version.trim(),
         "appVersion": app.package_info().version.to_string(),
+        "home": app.path().home_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
     })
 }
 

@@ -11,6 +11,7 @@
   renderHistory();
   try {
     const info = await invoke("app_info");
+    window.APP_HOME = info.home || "";
     $("appVersion").textContent = "v" + info.appVersion;
     seedHandoff(info.appVersion);
     seedKnowledgePacks(info.appVersion);
